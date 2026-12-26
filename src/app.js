@@ -35,6 +35,7 @@ let site = null, weather = null, run = null;  // run: weather the models use now
 let runs = { now: null, plan: null };         // calculated versions
 let ops = [], variants = [], parent = null, request = null;
 let frame = 0, playing = false;
+let problem = '';                             // why the Swiss data is missing
 let geo = null;                               // drainage, traits and view weights of the site shown
 let chosen = null;                            // { kind: 'spring' | 'point', index, cell, x, y }
 let masks = null, maps = {}, observed = [], why = null, sectionPoints = null, tool = null, draft = [], film = null, ticket = 0;
@@ -257,12 +258,12 @@ async function load(req, keep = false) {
     const w = await loadWeather((e0 + e1) / 2, (n0 + n1) / 2, z, (t) => { if (id === ticket) setStatus('LOADING ' + t); });
     if (id !== ticket) return;
     if (keep && old) ops = moved(ops, old, s);
-    site = s; weather = w; request = req; state.cell = s.dx; state.place = req.name ?? 'own';
+    problem = ''; site = s; weather = w; request = req; state.cell = s.dx; state.place = req.name ?? 'own';
     opened(!keep);
   } catch (e) {
     console.error(e);
     if (id !== ticket) return;
-    if (!site) { state.place = 'hill'; await openPlace('hill'); setStatus('THE SWISS DATA COULD NOT BE READ. SHOWING THE SIMPLE HILLSIDE'); } else { setStatus('ERROR · ' + e.message); syncAll(); }
+    if (!site) { state.place = 'hill'; problem = e.message; await openPlace('hill'); } else { setStatus('ERROR · ' + e.message); syncAll(); }
   }
 }
 
@@ -744,7 +745,7 @@ function legends() {
 function notes() {
   if (!site) return;
   const s = site, show = (key, on) => fields[key].wrap.classList.toggle('hidden', !on), km = (v) => fmt(v / 1000);
-  $('siteNote').replaceChildren(...(s.invented ? ['An invented slope with invented weather, to see the principle. It needs no connection.'] : [
+  $('siteNote').replaceChildren(...(s.invented ? [...(problem ? [`The Swiss data could not be read (${problem}). Choose the place again to retry.`] : []), 'An invented slope with invented weather, to see the principle. It needs no connection.'] : [
     `${km(s.nx * s.dx)} × ${km(s.ny * s.dx)} km, ${Math.round(s.lo)} to ${Math.round(s.hi)} m, cells of ${s.dx} m.`,
     s.flight ? `TERRAIN: swissALTI3D, flown ${s.flight[0] === s.flight[1] ? s.flight[0] : s.flight.join('–')}.` : `TERRAIN: swissALTI3D, one height every ${s.dx / 2} m.`,
     `SPRINGS: ${s.counts.springs} on the geological map, ${s.springs.filter((q) => q.captured).length} model cells with captured ones.`,

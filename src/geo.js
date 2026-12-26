@@ -123,7 +123,7 @@ async function sampled(box, R, status) {
       const r0 = jobs[i++], line = [], cell = [];
       // One line that runs to and fro over the points of a few rows.
       for (let r = r0; r < Math.min(rows, r0 + per); r++) for (let k = 0; k < cols; k++) { const c = (r - r0) % 2 ? cols - 1 - k : k; line.push([+(box[0] + c * R).toFixed(1), +(box[1] + r * R).toFixed(1)]); cell.push(c + r * cols); }
-      const a = await json(`${API.replace('/api', '')}/profile.json?sr=2056&nb_points=2&distinct_points=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'LineString', coordinates: line }) });
+      const a = await json(`${API.slice(0, -4)}/profile.json?sr=2056&nb_points=2&distinct_points=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'LineString', coordinates: line }) });
       for (const q of a) { const c = Math.round((q.easting - box[0]) / R), r = Math.round((q.northing - box[1]) / R), h = q.alts.DTM2 ?? q.alts.COMB; if (c >= 0 && c < cols && r >= 0 && r < rows && h > 0) z[c + r * cols] = h; }
       status(`TERRAIN ${++done} / ${jobs.length}`);
     }
