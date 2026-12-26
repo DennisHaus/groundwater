@@ -269,7 +269,8 @@ async function load(req, keep = false) {
 
 function opened(fresh) {
   chosen = null; masks = null; maps = {}; why = null; sectionPoints = null; frame = 0; geo = null; goal = null; runs = { now: null, plan: null };
-  if (fresh) { variants = []; observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
+  variants = []; // figures of another area or cell size cannot be compared
+  if (fresh) { observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
   if (state.pick === 'one' || (state.pick === 'group' && state.place !== 'feldis')) state.pick = 'captured';
   let lo = Infinity, hi = -Infinity; for (let c = 0; c < site.z.length; c++) if (site.inside[c]) { lo = Math.min(lo, site.z[c]); hi = Math.max(hi, site.z[c]); }
   site.lo = lo; site.hi = hi;
