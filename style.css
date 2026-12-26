@@ -789,3 +789,5 @@ button:disabled { opacity: 0.35; cursor: default; }
 @media (max-width: 850px) { #viewer { height: 86vh; } #legends { display: none; } }
 #hint { max-width: calc(100% - 340px); }
 #clock { max-width: 290px; }
+#variants { display: grid; gap: 6px; }
+#variants button { width: 100%; text-align: left; line-height: 1.35; padding: 6px 8px; }

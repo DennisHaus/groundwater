@@ -1,0 +1,49 @@
+# Groundwater
+
+Rain, snow, runoff, infiltration and groundwater on Swiss hillsides and valleys, and the springs they feed. It runs in the browser, day by day, with measured weather.
+
+**https://dennishaus.github.io/groundwater/**
+
+Example places: `?place=feldis` (slope, default), `?place=domleschg` (whole valley), `?place=hill` (invented slope, no connection needed).
+
+For understanding, teaching and design. Not a hydrogeological report.
+
+## What it does
+
+- 3D view and section with the water content of the ground, water table, springs, moving water
+- Surface watersheds and groundwater catchments of any spring or point
+- Weather since the 1970s from MeteoSwiss; repeats a drought with average rain or temperature to find its cause
+- Coming droughts: repeated dry years, also in a 2 or 3 °C warmer world (Climate CH2025)
+- Demand and storage: days without enough water, storage size needed
+- Works to draw: infiltration basins, contour swales, terraces, ponds, soil, land cover, digging and filling, underground dams, ditches, spring intakes, terrain shaped in Rhino
+- Strategies for whole areas by slope, land cover, catchment and height; variants compared in figures
+- Maps: time until groundwater comes out, where holding water helps, drought stress, change by the design
+- Any place in Switzerland up to 30 × 30 km; details of a valley open as finer models
+- Export: 3DM, OBJ, STL, CSV, WebM and PNG with transparent background
+
+## Model
+
+One daily step per cell, `src/sim.js`:
+
+1. Rain and temperature by height, snow with a degree-day factor.
+2. Interception and evaporation (Oudin et al. 2005) by land cover, slope, aspect and soil moisture.
+3. Infiltration limited by land cover, free pore space and the ground below. The rest runs to the lowest neighbour and can seep away there.
+4. Percolation through eleven layers down to 90 m, conductivity ∝ saturation³.
+5. Unconfined groundwater flow (Darcy, Dupuit) along the water table. Rock conductivity falls exponentially with depth.
+6. Springs flow while the water table stands above their outlet. Free springs run on over the surface, captured ones leave.
+
+Conductivity and pore space per rock type are textbook values (`src/geo.js`), not measured on site.
+
+## Check: Feldis, autumn 2026
+
+Without fitting, captured springs above the village: 103 m³/day on 1 September, 89 on 30 September 2026. Reported for the Feldis supply: 114, then 80 m³/day. The springs of the geological map are not necessarily the same intakes.
+
+## Data
+
+swisstopo (swissALTI3D, height service, GeoCover, thickness of loose deposits, national map), MeteoSwiss, Federal Statistical Office (area statistics), FOEN (tracer tests). All read live, no key.
+
+## Development
+
+No build step. `python3 -m http.server`, then open the page. `npm test` checks water balance, analytical water table, drought response, works, strategies, maps and storage.
+
+Contact: Professur Voser, c/o Dennis Häusler, Institute for Landscape and Urban Studies, ETH Zürich, haeusler@arch.ethz.ch

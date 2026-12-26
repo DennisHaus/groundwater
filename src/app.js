@@ -437,11 +437,17 @@ function sheds() {
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 const GEO_RGB = Object.fromEntries(Object.entries(GEO_COLOUR).map(([k, v]) => [k, rgbOf(v)]));
 
+/** Position of every value in the order of all of them, 0 to 1. */
+function ranked(v, cells) {
+  const l = Array.from(cells).filter((c) => v[c] > 0).sort((a, b) => v[a] - v[b]), out = new Float32Array(v.length);
+  l.forEach((c, i) => { out[c] = i / l.length; }); return out;
+}
+
 function groundColours(r, f) {
   const s = geo.site, n = s.nx * s.ny, out = geo.rgb, t = [0, 0, 0], G = state.ground, set = (c, v) => { out[3 * c] = v[0]; out[3 * c + 1] = v[1]; out[3 * c + 2] = v[2]; };
   const grey = [0.44, 0.43, 0.41];
   if (G === 'latency' && maps.latencyFrame !== f) { maps.latency = latency(s, params(), f.depth); maps.latencyFrame = f; }
-  if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), d = new Float32Array(n), m = r.frames.length; for (const q of r.frames) for (let c = 0; c < n; c++) { w[c] += q.run[c] / m; d[c] += q.depth[c] / m; } const v = suitability(s, d, w, geo.traits), top = Float32Array.from(geo.order, (c) => v[c]).sort()[Math.floor(0.98 * geo.order.length)] || 1; maps.suit = v.map((x) => Math.min(1, x / top)); }
+  if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), d = new Float32Array(n), m = r.frames.length; for (const q of r.frames) for (let c = 0; c < n; c++) { w[c] += q.run[c] / m; d[c] += q.depth[c] / m; } maps.suit = ranked(suitability(s, d, w, geo.traits), geo.order); }
   const other = G === 'diff' && runs.now && runs.plan ? [runs.now.frames[frame], runs.plan.frames[frame]] : null, L = G === 'sheds' ? sheds() : null;
   for (const c of geo.order) {
     if (G === 'table') ramp('depth', Math.sqrt(f.depth[c] / 100 / 60), t);
@@ -450,7 +456,7 @@ function groundColours(r, f) {
     else if (G === 'recharge') ramp('recharge', Math.sqrt(f.recharge[c] / 100 / 12), t);
     else if (G === 'snow') ramp('snow', Math.sqrt(f.snow[c] / 500), t);
     else if (G === 'latency') ramp('depth', (Math.log10(Math.max(0.1, maps.latency.years[c])) + 1) / 3, t);
-    else if (G === 'suit') { const v = Math.pow(maps.suit[c], 1.6); t[0] = 0.27 + 0.05 * v; t[1] = 0.26 + 0.62 * v; t[2] = 0.25 + 0.42 * v; if (s.slide?.[c]) { t[0] = 0.5; t[1] = 0.28; t[2] = 0.24; } }
+    else if (G === 'suit') { const v = Math.pow(maps.suit[c], 3); t[0] = 0.27 + 0.05 * v; t[1] = 0.26 + 0.62 * v; t[2] = 0.25 + 0.42 * v; if (s.slide?.[c]) { t[0] = 0.5; t[1] = 0.28; t[2] = 0.24; } }
     else if (G === 'diff') { const d = other?.[0] && other[1] ? (other[0].depth[c] - other[1].depth[c]) / 100 : 0, m = Math.min(1, Math.sqrt(Math.abs(d) / 3)), k = d > 0 ? COLOURS.up : COLOURS.down; for (let a = 0; a < 3; a++) t[a] = grey[a] * (1 - m) + k[a] * m; }
     else if (G === 'sheds') { set(c, L[c] < 0 ? [0.3, 0.3, 0.3] : HUES[L[c] % HUES.length]); continue; }
     else if (G === 'cover') { set(c, COVER_COLOUR[s.cover[c]]); continue; }
@@ -789,7 +795,7 @@ function figures(r) {
 }
 function saveVariant() {
   if (!variants.length && runs.now.ready) variants.push({ name: 'AS IT IS', ops: [], ...figures(runs.now) });
-  if (ops.length && runs.plan?.ready) variants.push({ name: 'VARIANT ' + variants.length, ops: structuredClone(ops), ...figures(runs.plan) });
+  if (ops.length && runs.plan?.ready) variants.push({ name: `${variants.length} · ${ops.map(workName).join(' + ')}`.slice(0, 90), ops: structuredClone(ops), ...figures(runs.plan) });
   notes();
 }
 function drawVariants() {

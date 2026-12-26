@@ -204,7 +204,8 @@ export function suitability(site, depth, run, T = traits(site)) {
     if (site.slide?.[c] || site.cover[c] >= COVER.SEALED) continue;
     let k = 0; for (let l = 0; l < LAYERS && EDGES[l] < 6; l++) k += (Math.min(6, EDGES[l + 1]) - EDGES[l]) * Math.log10(EDGES[l] < site.thickness[c] ? site.kLoose[c] : site.kRock[c]);
     const ground = clamp((k / 6 + 7.2) / 2.6), room = clamp((depth[c] / 100 - 1) / 5), passing = clamp((Math.log10(Math.max(1e-3, run[c] / (site.dx / 50))) + 1.2) / 2.4), slope = clamp((0.65 - T.slope[c]) / 0.45);
-    out[c] = Math.pow(ground * room * passing * slope, 0.25);
+    const soft = (v) => 0.1 + 0.9 * v; // no single property rules a place out, except the slope
+    out[c] = slope > 0 ? Math.pow(soft(ground) * soft(room) * soft(passing) * slope, 0.25) : 0;
   }
   return out;
 }
