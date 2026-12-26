@@ -26,8 +26,8 @@ export const COVERS = [
 export const DEFAULTS = {
   loose: 1,            // × conductivity of the loose deposits
   rock: 1,             // × conductivity of the rock
-  poresLoose: 0.10,    // drainable porosity
-  poresRock: 0.015,
+  poresLoose: 0.20,    // drainable porosity
+  poresRock: 0.05, 
   decay: 25,           // m, depth over which rock conductivity falls to 1/e
   fieldWater: 0.17,    // water plants can use, m per m of soil
   bypass: 0.1,         // share of infiltration that runs through cracks past the roots
@@ -131,6 +131,7 @@ export class GroundSim {
     this.run = new Float32Array(n);           // surface water passing through, m
     this.seep = new Float32Array(n);          // groundwater reaching the surface, m
     this.recharge = new Float32Array(n);      // water arriving at the water table, m
+    this.need = new Float32Array(n); this.lack = new Float32Array(n); // summed plant demand and what is missing, m
     this.head = new Float64Array(n);
     this.T = new Float64Array(n);
     this.sy = new Float32Array(n);
@@ -152,8 +153,8 @@ export class GroundSim {
       this.field[c] = root * p.fieldWater * (site.cover[c] === COVER.BARE ? 0.5 : 1);
       this.full[c] = this.field[c] + root * 0.18;
       this.inf[c] = (v.infiltration * p.infiltration * (D.infiltrate?.[c] || 1) * 24) / 1000; // m/day at full rate
-      this.hold[c] = v.hold; this.kc[c] = v.kc;
-      this.store[c] = v.pond + (D.store?.[c] || 0) + Math.min(this.fill[c], 5) * (this.fill[c] > 0.15 ? 1 : 0);
+      this.hold[c] = v.hold * (D.kc?.[c] || 1); this.kc[c] = v.kc * (D.kc?.[c] || 1);
+      this.store[c] = v.pond + Math.max(D.store?.[c] || 0, this.fill[c] > 0.15 ? Math.min(this.fill[c], 5) : 0);
       const b = site.thickness[c];
       for (let q = 0; q < L; q++) {
         const top = EDGES[q], low = EDGES[q + 1], h = low - top;
@@ -230,7 +231,8 @@ export class GroundSim {
     const month = w.day / 30.4;
     // Hours over which the day's rain falls: showers in summer, long rain in winter.
     const hours = month > 4.5 && month < 9 ? 4 : 10;
-    const sum = { p: 0, melt: 0, et: 0, runoff: 0, recharge: 0, seep: 0, springs: 0, edge: 0 };
+    const sum = { p: 0, melt: 0, et: 0, runoff: 0, recharge: 0, seep: 0, springs: 0, edge: 0, deficit: 0, irrigation: 0 };
+    const water4 = site.design?.irrigate;
     run.fill(0); recharge.fill(0);
 
     // --- surface and root zone, from the ridge to the valley
@@ -248,6 +250,10 @@ export class GroundSim {
       const caught = Math.min(hold[c], water, pet);
       water -= caught; pet -= caught; let et = caught;
 
+      // Irrigation starts when half of the plant water is used, with 4 mm a day at most.
+      if (water4?.[c] > 0 && t > 6 && soil[c] < 0.5 * field[c]) { const x = Math.min(0.004, 0.8 * field[c] - soil[c]) * water4[c]; soil[c] += x; sum.irrigation += x; }
+
+      const want = pet;
       const W = water + run[c] + seep[c] + pond[c];
       const frozen = t < -3 && snow[c] < 0.02 ? 0.3 : 1;
       const rate = inf[c] * frozen;
@@ -276,8 +282,9 @@ export class GroundSim {
       soil[c] -= e; et += e;
       // Roots reach shallow groundwater.
       const depth = gap;
-      if (depth < 2 && e < pet) { const x = Math.min((pet - e) * (1 - depth / 2), 0.5 * V[c]); V[c] -= x; et += x; }
+      if (depth < 2 && e < pet) { const x = Math.min((pet - e) * (1 - depth / 2), 0.5 * V[c]); V[c] -= x; et += x; pet -= x; }
       sum.et += et;
+      const short = Math.max(0, pet - e); this.need[c] += want; this.lack[c] += short; sum.deficit += short;
       run[c] = rest;
       if (to[c] >= 0) run[to[c]] += rest; else sum.runoff += rest;
 
@@ -351,8 +358,9 @@ export class GroundSim {
         const x = over * Math.min(1, 2 * dt);
         V[c] -= x;
         const m3 = x * dx * dx;
-        spring[q] += m3; this.springTotal += m3;
-        if (!springs[q].captured) seep[c] += x;
+        spring[q] += m3;
+        // Captured water leaves through a pipe, a ditch leads to its lower end, a free spring runs on.
+        if (springs[q].captured) this.springTotal += m3; else seep[springs[q].exit ?? c] += x;
       }
       for (let q = 0; q < order.length; q++) {
         const c = order[q], top = cumV[c * (L + 1) + L];
@@ -371,20 +379,23 @@ export class GroundSim {
   }
 
   /** Lowest neighbour of the water table, for groundwater catchments. */
-  headDrainage() {
-    const { order, nx, ny, head, site } = this, to = new Int32Array(this.n).fill(-1);
-    for (const c of order) {
-      const i = c % nx, j = (c / nx) | 0;
-      let best = 0;
-      for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
-        const a = i + u, b = j + v;
-        if ((!u && !v) || a < 0 || b < 0 || a >= nx || b >= ny) continue;
-        const q = a + b * nx;
-        if (!site.inside[q]) continue;
-        const s = (head[c] - head[q]) / Math.hypot(u, v);
-        if (s > best) { best = s; to[c] = q; }
-      }
+  headDrainage() { return headDrainage(this.head, this.order, this.nx, this.ny, this.site.inside); }
+}
+
+/** Where groundwater goes next: the neighbour with the steepest fall of the water table. */
+export function headDrainage(head, order, nx, ny, inside) {
+  const to = new Int32Array(nx * ny).fill(-1);
+  for (const c of order) {
+    const i = c % nx, j = (c / nx) | 0;
+    let best = 0;
+    for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
+      const a = i + u, b = j + v;
+      if ((!u && !v) || a < 0 || b < 0 || a >= nx || b >= ny) continue;
+      const q = a + b * nx;
+      if (!inside[q]) continue;
+      const s = (head[c] - head[q]) / Math.hypot(u, v);
+      if (s > best) { best = s; to[c] = q; }
     }
-    return { to, order: Int32Array.from(order).sort((a, b) => head[b] - head[a]) };
   }
+  return { to, order: Int32Array.from(order).sort((a, b) => head[b] - head[a]) };
 }

@@ -1,1 +1,230 @@
-<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Groundwater</title><p>Groundwater – in preparation.</p></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Groundwater – Rain, Runoff and Springs</title>
+  <meta name="description" content="Simulation of precipitation, infiltration, runoff, groundwater and springs on Swiss hillsides, with measured weather.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Cpath d='M0 14L32 24V32H0Z' fill='%2373d9eb'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <main id="app">
+
+    <section id="viewer">
+      <div id="hint" class="overlay-box"></div>
+      <div id="clock" class="overlay-box"><b id="clockTime"></b><span id="clockFlow"></span></div>
+      <div id="scaleBar" class="hidden"></div>
+      <div id="legends"></div>
+      <div id="sectionPanel"><canvas id="sectionCanvas"></canvas></div>
+      <div id="chartPanel"><canvas id="chartCanvas"></canvas></div>
+    </section>
+
+    <aside id="interface">
+      <header>
+        <div class="eyebrow">© ETH Zurich</div>
+        <h1>GROUND<br>WATER</h1>
+        <p class="description">
+          Rain, snow, runoff and seepage on a real hillside, and the springs
+          they feed. With terrain, geology and weather data of Switzerland, day
+          by day through wet and dry years. For design and research.<br><br>
+          developed at Professur Voser, Institute for Landscape and Urban
+          Studies, ETH Zurich, 2026
+        </p>
+        <button id="openDescription" class="toolbar-button" type="button">READ ME</button>
+      </header>
+
+      <section class="controls">
+        <div class="button-row">
+          <button id="playButton" type="button">PLAY</button>
+          <button id="resetButton" type="button">TO THE START</button>
+        </div>
+
+        <details open>
+          <summary>PLACE</summary>
+          <div class="details-body" id="panelPlace"></div>
+        </details>
+        <details open>
+          <summary>DROUGHT</summary>
+          <div class="details-body" id="panelDrought"></div>
+        </details>
+        <details open>
+          <summary>DESIGN THE LANDSCAPE</summary>
+          <div class="details-body" id="panelDesign"></div>
+        </details>
+        <details>
+          <summary>DISPLAY</summary>
+          <div class="details-body" id="panelDisplay"></div>
+        </details>
+        <details>
+          <summary>WEATHER AND TIME</summary>
+          <div class="details-body" id="panelTime"></div>
+        </details>
+        <details>
+          <summary>GROUND</summary>
+          <div class="details-body" id="panelGround"></div>
+        </details>
+        <details>
+          <summary>EXPORT</summary>
+          <div class="details-body" id="panelExport"></div>
+        </details>
+        <details>
+          <summary>FILM AND IMAGES</summary>
+          <div class="details-body" id="panelFilm"></div>
+        </details>
+
+        <div class="button-row">
+          <div class="timeline">
+            <div class="timeline-heading">
+              <span>TIME</span><span id="timelineTime"></span>
+            </div>
+            <input id="timeline" type="range" min="0" max="0" step="1" value="0" disabled aria-label="Time">
+            <div class="timeline-note">DRAG, OR CLICK IN THE CHART BELOW THE MODEL</div>
+          </div>
+
+          <div class="sediment">
+            <div class="timeline-heading"><span>WATER BALANCE, LAST 365 DAYS</span></div>
+            <dl id="balance"></dl>
+          </div>
+          <div class="sediment">
+            <div class="timeline-heading"><span>SPRINGS</span></div>
+            <dl id="space"></dl>
+          </div>
+        </div>
+      </section>
+
+      <input id="bodyInput" type="file" accept=".stl,.obj,.ply,.3dm" hidden>
+      <input id="yieldInput" type="file" accept=".csv,.txt" hidden>
+
+      <footer><span id="status">PAUSED</span><span id="particleCountStatus"></span></footer>
+    </aside>
+  </main>
+
+  <dialog id="mapDialog" class="map-dialog" aria-label="Choose a place in Switzerland"></dialog>
+
+  <dialog id="descriptionDialog" class="description-dialog" aria-labelledby="descriptionTitle">
+    <div class="description-dialog-inner">
+      <div class="description-dialog-header">
+        <h2 id="descriptionTitle">Groundwater – Read Me</h2>
+        <button id="closeDescription" class="description-close" type="button" aria-label="Close description">&times;</button>
+      </div>
+      <div class="description-dialog-body">
+        <section>
+          <h3>Overview</h3>
+          <p>Groundwater follows rain and snow through a hillside: runoff on the
+          surface, seepage through soil and rock, the water table and the springs
+          it feeds. It runs day by day with measured weather, so past dry periods
+          can be replayed. Works in the landscape can be drawn and compared with
+          the land as it is.</p>
+          <p>It is a tool for understanding, teaching and design. It is not a
+          hydrogeological report. Do not use it to plan a water supply.</p>
+        </section>
+        <section>
+          <h3>First steps</h3>
+          <ul>
+            <li>The example Feldis / Veulden loads by itself. PLAY moves through the years. The chart at the bottom shows the springs; click in it to jump to a date.</li>
+            <li>Click a spring: the blue area is its surface watershed, the violet area the ground whose groundwater flows to it. Click anywhere else for the watershed of that point.</li>
+            <li>DROUGHT › WHY SO LITTLE WATER? repeats the last months with average rain, average temperature, and both.</li>
+            <li>DESIGN THE LANDSCAPE: choose a tool and draw. The design is calculated beside the land as it is and appears in the chart as a second line.</li>
+            <li>CHOOSE A PLACE opens the national map for any other hillside in Switzerland, up to 8 × 8 km. Draw the outline up to the ridge.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>What the pictures show</h3>
+          <ul>
+            <li><strong>Cut faces and section:</strong> brown ground is dry, blue ground is full of water. The model reaches 90 m below the surface. In the section the depth is stretched, see its scale on the left.</li>
+            <li><strong>Blue lines and white drops:</strong> water on the surface. <strong>Violet drops:</strong> groundwater, visible through the ground. Their speed is not to scale; groundwater needs weeks to many years.</li>
+            <li><strong>Springs:</strong> blue flows, red is dry, white rim marks the chosen one. Size follows the yield.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>How it works</h3>
+          <ul>
+            <li><strong>Weather:</strong> daily rain and temperature from the nearest long MeteoSwiss series, changed with height. Below about 1 °C precipitation falls as snow, which melts with a degree-day factor.</li>
+            <li><strong>Evaporation:</strong> formula of Oudin from temperature and day of the year, changed with land cover, slope and aspect. Plants use less when the soil dries out.</li>
+            <li><strong>Infiltration:</strong> limited by land cover, the free space in the soil and the ground below. The rest runs to the lower neighbour, where it can still seep away.</li>
+            <li><strong>Percolation:</strong> eleven layers. Moist ground conducts much better than dry ground, so rain after a drought first fills the pores and reaches the water table late.</li>
+            <li><strong>Groundwater:</strong> Darcy flow along the water table in loose deposits and in rock, whose conductivity falls with depth.</li>
+            <li><strong>Springs:</strong> flow while the water table stands above their outlet, assumed 3 m below ground for captured springs and 1 m for others.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Data</h3>
+          <ul>
+            <li><strong>Terrain:</strong> swissALTI3D, swisstopo.</li>
+            <li><strong>Springs, rock, loose deposits, slides:</strong> GeoCover, swisstopo. <strong>Thickness of the deposits:</strong> swisstopo model with 250 m squares.</li>
+            <li><strong>Land cover:</strong> area statistics of the Federal Statistical Office, 100 m grid.</li>
+            <li><strong>Tracer tests:</strong> register of the Federal Office for the Environment.</li>
+            <li><strong>Weather:</strong> MeteoSwiss open data, until yesterday.</li>
+          </ul>
+          <p>Everything is read live, without registration. The conductivity of
+          each rock and deposit is a textbook value, not a measurement from the place.</p>
+        </section>
+        <section>
+          <h3>Example Feldis / Veulden</h3>
+          <p>The hydrological year from October 2025 to September 2026 is the driest
+          since the series at Rothenbrunnen begins in 1970, and the warmest. The
+          model shows what follows: little recharge in winter and spring, springs
+          falling from June, and a slow recovery, because autumn rain first has to
+          fill the dry ground above the water table.</p>
+          <p>The orange points in the chart are the yields the municipality reported
+          for the Feldis supply in autumn 2026 (114, then 80 m³ a day). The group of
+          captured springs above the village in the geological map is not
+          necessarily the same set of intakes, so compare the course more than the
+          amount. The state of the intakes, pipes and reservoirs and the demand of
+          the village are not part of the model.</p>
+        </section>
+        <section>
+          <h3>Works in the landscape</h3>
+          <p>Basins, swales and terraces are smaller than a model cell. Their storage
+          and seepage are added to the cells they cover, by share of area. Where
+          the ground already takes up most rain, they change storm runoff more
+          than springs. The tool shows this as it is.</p>
+          <p>Terrain can also be shaped in Rhino: export it as 3DM in LV95 minus a
+          round number, change it, and load the surface with LOAD SHAPED TERRAIN.</p>
+        </section>
+        <section>
+          <h3>Check against measurements</h3>
+          <p>MEASURED YIELD reads a CSV file with a date and a yield in m³ a day per
+          line (2026-09-30;80) and draws it into the chart. Then change conductivity
+          and pore space in GROUND until the model follows. Without this step
+          amounts can be wrong by a factor of two or more; the course over time and
+          comparisons between versions are more reliable.</p>
+        </section>
+        <section>
+          <h3>Limits</h3>
+          <ul>
+            <li>One water table per place. No separate storeys of groundwater, no karst, no single fissures.</li>
+            <li>No flow in from outside the outline. Include the whole slope above the springs.</li>
+            <li>Daily steps: short cloudbursts are spread over four hours in summer, ten in winter.</li>
+            <li>Glaciers, irrigation, pumping and water use are missing.</li>
+            <li>Land cover stays the same over the whole period.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Sources</h3>
+          <ul>
+            <li>Evaporation: Oudin et al. 2005, <a href="https://doi.org/10.1016/j.jhydrol.2004.08.026">doi</a></li>
+            <li>Drainage of hollows and flow directions: Barnes et al. 2014, <a href="https://doi.org/10.1016/j.cageo.2013.04.024">doi</a></li>
+            <li>Rock conductivity decreasing with depth: after TOPMODEL, Beven &amp; Kirkby 1979</li>
+            <li>swisstopo, MeteoSwiss, Federal Office for the Environment, Federal Statistical Office</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Contact information</h3>
+          <p><strong>Professur Voser</strong><br>c/o Dennis Häusler<br>
+          Institute for Landscape and Urban Studies<br>ETH Zürich, Switzerland<br>
+          haeusler@arch.ethz.ch</p>
+          <p>© ETH Zürich. Developed at Professur Voser, Institute for Landscape
+          and Urban Studies, ETH Zürich, 2026.</p>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

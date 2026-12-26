@@ -113,15 +113,60 @@ export function yearTable(w, z = w.zp) {
   return list;
 }
 
-/** Weather for the days after the record: an average, a dry or a wet year, repeated. */
-export function future(w, kind, years) {
+/**
+ * Weather for the days after the record: a real hydrological year, repeated.
+ * kind: 'dry', 'average', 'wet', 'last' or a year. climate: { warming, summerWarming in °C
+ * against 1991–2020, summer, winter: rain in per cent of that year }.
+ */
+export function future(w, kind, years, climate = null) {
   const all = yearTable(w), sorted = [...all].sort((a, b) => a.p - b.p);
-  const pick = { dry: sorted[Math.floor(0.05 * sorted.length)], average: sorted[sorted.length >> 1], wet: sorted[Math.floor(0.95 * sorted.length)], last: all.at(-1) }[kind];
+  const pick = { dry: sorted[Math.floor(0.05 * sorted.length)], average: sorted[sorted.length >> 1], wet: sorted[Math.floor(0.95 * sorted.length)], last: all.at(-1) }[kind] ?? all.find((y) => y.year === +kind) ?? all.at(-1);
   const start = dayNumber(`${pick.year - 1}-10-01`), N = Math.round(years * 365), p = new Float32Array(w.p.length + N), t = new Float32Array(w.p.length + N);
   p.set(w.p); t.set(w.t);
+  // Recent years already carry part of the warming: Switzerland +2.0 °C in 1991–2020, +2.9 °C in 2024.
+  const done = 0.9 * Math.max(0, Math.min(1, (pick.year - 2005) / 19));
   for (let i = 0; i < N; i++) {
-    const day = yearDay(w.to + 1 + i), shift = (day - 274 + 365) % 365, k = Math.min(w.p.length - 1, start - w.from + shift);
-    p[w.p.length + i] = w.p[k]; t[w.p.length + i] = w.t[k];
+    const day = yearDay(w.to + 1 + i), shift = (day - 274 + 365) % 365, k = Math.min(w.p.length - 1, start - w.from + shift), at = w.p.length + i;
+    p[at] = w.p[k]; t[at] = w.t[k];
+    if (!climate) continue;
+    const summer = day > 151 && day < 244, winter = day < 60 || day > 334;
+    p[at] *= (summer ? climate.summer : winter ? climate.winter : 100) / 100;
+    t[at] += Math.max(0, (summer ? climate.summerWarming : climate.warming) - done);
   }
   return { ...w, to: w.to + N, measured: w.to, p, t, like: pick.year };
+}
+
+/**
+ * Climate CH2025 (MeteoSwiss, ETH Zurich): warming of the yearly and the summer mean
+ * against 1991–2020 for a world 2 and 3 °C warmer. The scenarios say drier summers and
+ * wetter winters; the percentages of rain here are assumptions that can be changed.
+ */
+export const CLIMATES = {
+  now: null,
+  two: { warming: 1.6, summerWarming: 2.1, summer: 95, winter: 105 },
+  three: { warming: 2.9, summerWarming: 3.6, summer: 85, winter: 110 }
+};
+
+/**
+ * The same record with an average stretch between two days: every month gets the
+ * rain of the year closest to the 1991–2020 mean, scaled to it, and the mean temperature.
+ */
+export function averaged(w, a, b, { rain = true, warmth = true } = {}) {
+  const month = new Map();
+  for (let i = 0; i < w.p.length && w.from + i <= (w.measured ?? w.to); i++) {
+    const key = isoOf(w.from + i).slice(0, 7), m = month.get(key) ?? month.set(key, { p: 0, t: 0, n: 0, at: i }).get(key);
+    m.p += w.p[i]; m.t += w.t[i]; m.n++;
+  }
+  const normal = Array.from({ length: 12 }, (_, k) => {
+    const l = [...month].filter(([key, m]) => +key.slice(5) === k + 1 && +key.slice(0, 4) >= 1991 && +key.slice(0, 4) <= 2020 && m.n > 27).map(([, m]) => m);
+    const p = l.reduce((s, m) => s + m.p, 0) / l.length, t = l.reduce((s, m) => s + m.t / m.n, 0) / l.length;
+    return { p, t, like: l.reduce((x, y) => (Math.abs(y.p - p) < Math.abs(x.p - p) ? y : x)) };
+  });
+  const p = w.p.slice(), t = w.t.slice();
+  for (let d = Math.max(a, w.from); d <= Math.min(b, w.to); d++) {
+    const iso = isoOf(d), i = d - w.from, N = normal[+iso.slice(5, 7) - 1], m = month.get(iso.slice(0, 7));
+    if (rain) p[i] = w.p[N.like.at + Math.min(N.like.n - 1, +iso.slice(8) - 1)] * (N.p / N.like.p);
+    if (warmth && m) t[i] += N.t - m.t / m.n;
+  }
+  return { ...w, p, t };
 }

@@ -14,7 +14,9 @@ const LAYER = {
   cover: 'ch.bfs.arealstatistik-bodenbedeckung',
   tracers: 'ch.bafu.hydrogeologie-markierversuche'
 };
-export const MAX_SIDE = 8000, MAX_CELLS = 60000;
+export const MAX_SIDE = 30000, MAX_CELLS = 60000;
+/** Cell size that keeps a model quick: about 12 000 cells. */
+export const goodCell = (area) => { const c = Math.sqrt(area / 12000); return [5, 8, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250].find((v) => v >= c * 0.93) ?? 300; };
 
 async function json(url) {
   let last;
@@ -49,7 +51,7 @@ async function collect(layer, [e0, n0, e1, n1], step, more) {
   const tiles = [], found = new Map();
   for (let e = e0; e < e1; e += step) for (let n = n0; n < n1; n += step) tiles.push([e, n, Math.min(e1, e + step), Math.min(n1, n + step)]);
   let i = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => { while (i < tiles.length) for (const x of await identify(layer, tiles[i++], more)) found.set(x.id ?? x.featureId ?? found.size, x); }));
+  await Promise.all(Array.from({ length: 8 }, async () => { while (i < tiles.length) for (const x of await identify(layer, tiles[i++], more)) found.set(x.id ?? x.featureId ?? found.size, x); }));
   return [...found.values()];
 }
 
@@ -90,7 +92,7 @@ async function heights(box, R, status) {
   const z = new Float32Array(cols * rows).fill(NaN);
   const { fromUrl } = await import(GEOTIFF);
   let i = 0, done = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => {
+  await Promise.all(Array.from({ length: 10 }, async () => {
     while (i < todo.length) {
       const t = todo[i++], file = await fromUrl(t.url, { blockSize: 524288, cacheSize: 40 });
       const image = await file.getImage();
@@ -122,10 +124,10 @@ const LOOSE = [
   [/morän|till|glazi/i, 4e-6, 'Moraine']
 ];
 const ROCK = [
-  [/rauwacke|gips/i, 3e-6, 'Cellular dolomite, gypsum'], [/kalkstein|dolomit|malm|marmor/i, 1.5e-6, 'Limestone, dolomite'],
-  [/schiefer: kalkig|kalkschiefer|sandig-kalkig/i, 4e-7, 'Calcareous schist'], [/sandstein|konglomerat|nagelfluh/i, 5e-7, 'Sandstone, conglomerate'],
-  [/tonschiefer|schiefer: tonig|mergel|ton/i, 1.2e-7, 'Clay schist, marl'], [/schiefer/i, 2.5e-7, 'Schist'],
-  [/gneis|granit|kristallin|amphibolit|prasinit|ophiolit|serpentin/i, 1.5e-7, 'Crystalline rock']
+  [/rauwacke|gips/i, 1e-6, 'Cellular dolomite, gypsum'], [/kalkstein|dolomit|malm|marmor/i, 5e-7, 'Limestone, dolomite'],
+  [/schiefer: kalkig|kalkschiefer|sandig-kalkig/i, 1.2e-7, 'Calcareous schist'], [/sandstein|konglomerat|nagelfluh/i, 1.5e-7, 'Sandstone, conglomerate'],
+  [/tonschiefer|schiefer: tonig|mergel|ton/i, 4e-8, 'Clay schist, marl'], [/schiefer/i, 8e-8, 'Schist'],
+  [/gneis|granit|kristallin|amphibolit|prasinit|ophiolit|serpentin/i, 5e-8, 'Crystalline rock']
 ];
 const find = (list, text, other) => list.find(([re]) => re.test(text)) ?? other;
 /** Colours of the geological classes, shared by view and legend. */
@@ -170,11 +172,11 @@ function coverOf(p) {
  */
 export async function loadSite({ polygon, cell }, status = () => {}) {
   const [w, s, e, nn] = boxOf(polygon);
-  if (e - w > MAX_SIDE * 1.02 || nn - s > MAX_SIDE * 1.02) throw new Error('The area is wider than 8 km');
+  if (e - w > MAX_SIDE * 1.02 || nn - s > MAX_SIDE * 1.02) throw new Error('The area is wider than 30 km');
   const dx = Math.max(cell, Math.ceil(Math.sqrt(((e - w) * (nn - s)) / MAX_CELLS)));
   const E = w - dx, N = s - dx, nx = Math.ceil((e - w) / dx) + 2, ny = Math.ceil((nn - s) / dx) + 2, n = nx * ny;
   const grid = { nx, ny, dx, E, N }, box = [E, N, E + nx * dx, N + ny * dx];
-  const R = 10; // reading resolution
+  const R = dx >= 90 ? 20 : dx < 20 ? 4 : 10; // reading resolution
   status('TERRAIN');
   const names = ['loose', 'rock', 'areas', 'points', 'thickness', 'cover', 'tracers'];
   const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 2700, tracers: 5000 };
@@ -208,12 +210,12 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const x = E + (i + 0.5) * dx, y = N + (j + 0.5) * dx;
       let a = 0, b = 0;
-      for (const [u, v, h] of T) { const d = (u - x) ** 2 + (v - y) ** 2; if (d < 160000) { const k = Math.exp(-d / 20000); a += k * h; b += k; } }
+      for (const [u, v, h] of T) { if (Math.abs(u - x) > 400) continue; const d = (u - x) ** 2 + (v - y) ** 2; if (d < 160000) { const k = Math.exp(-d / 20000); a += k * h; b += k; } }
       thickness[i + j * nx] = b > 0 ? a / b : 0;
     }
   }
-  const kLoose = new Float32Array(n).fill(5e-6), kRock = new Float32Array(n).fill(2.5e-7), looseName = new Array(n).fill(null), rockName = new Array(n).fill('Rock');
-  rasterise(got.rock, grid, (c, p) => { const [, k, name] = find(ROCK, `${p.litho_combined_de} ${p.gmu_de}`, [0, 2.5e-7, 'Rock']); kRock[c] = k; rockName[c] = name; });
+  const kLoose = new Float32Array(n).fill(5e-6), kRock = new Float32Array(n).fill(8e-8), looseName = new Array(n).fill(null), rockName = new Array(n).fill('Rock');
+  rasterise(got.rock, grid, (c, p) => { const [, k, name] = find(ROCK, `${p.litho_combined_de} ${p.gmu_de}`, [0, 8e-8, 'Rock']); kRock[c] = k; rockName[c] = name; });
   rasterise(got.loose, grid, (c, p) => {
     const [, k, name] = find(LOOSE, `${p.runc_litho_de} ${p.runc_morpholo_de ?? ''}`, [0, 5e-6, 'Loose ground']);
     // Marsh patches are drawn on top of other deposits.
