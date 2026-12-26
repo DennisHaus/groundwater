@@ -267,7 +267,7 @@ async function load(req, keep = false) {
 }
 
 function opened(fresh) {
-  chosen = null; masks = null; maps = {}; why = null; sectionPoints = null; frame = 0; geo = null;
+  chosen = null; masks = null; maps = {}; why = null; sectionPoints = null; frame = 0; geo = null; goal = null; runs = { now: null, plan: null };
   if (fresh) { variants = []; observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = state.place === 'feldis' ? 110 : 0; }
   if (state.pick === 'one' || (state.pick === 'group' && state.place !== 'feldis')) state.pick = 'captured';
   let lo = Infinity, hi = -Infinity; for (let c = 0; c < site.z.length; c++) if (site.inside[c]) { lo = Math.min(lo, site.z[c]); hi = Math.max(hi, site.z[c]); }
@@ -302,6 +302,7 @@ function calculate(both = true) {
   if (!site || !weather) return;
   run = state.ahead === 'none' ? { ...weather, measured: weather.to } : future(weather, state.ahead, state.aheadYears, climate());
   why?.workers?.forEach((w) => w.terminate()); why = null; $('whyButton').disabled = false; $('whyNote').replaceChildren();
+  const at = shownFrame()?.day; if (at !== undefined) goal = at;
   if (both) begin('now', site);
   if (ops.length) begin('plan', applyWorks(site, ops)); else { runs.plan?.worker?.terminate(); runs.plan = null; if (state.version === 'plan') { state.version = 'now'; rebuildGeo(); } }
   syncAll();
@@ -329,7 +330,8 @@ function begin(name, s) {
       const f = data.frame;
       r.days.set(f.days, r.n * C); r.flows.set(f.flows, r.n * s.springs.length); r.n += f.days.length / C;
       delete f.days; delete f.flows; r.frames.push(f);
-      if (name === state.version && !playing && (follow || r.frames.length === 1)) { const t = runs[name].frames.findLastIndex((q) => q.day <= run.measured + 3); frame = Math.max(0, t); }
+      // Stay at the date that was shown before the calculation.
+      if (name === state.version && !playing) frame = Math.max(0, r.frames.findLastIndex((q) => q.day <= (goal ?? run.measured) + 3));
       const t = $('timeline'); t.max = Math.max(0, r.frames.length - 1); t.disabled = r.frames.length < 2; t.value = frame;
       redraw();
     }
@@ -337,8 +339,8 @@ function begin(name, s) {
   };
   r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every });
 }
-let follow = true;
-function finished() { setStatus(playing ? 'RUNNING' : 'READY'); follow = false; notes(); }
+let goal = null; // date to return to
+function finished() { setStatus(playing ? 'RUNNING' : 'READY'); notes(); }
 
 /** Repeats the last dry stretch with average weather to see what the drought is made of. */
 function explain() {
@@ -421,14 +423,14 @@ function cut() {
   view.setCut(v);
 }
 
-const HUES = Array.from({ length: 24 }, (_, i) => { const h = (i * 0.381966) % 1, f = (k) => { const x = (k + h * 12) % 12; return 0.46 - 0.2 * Math.max(-1, Math.min(x - 3, 9 - x, 1)); }; return [f(0), f(8), f(4)]; });
+const HUES = Array.from({ length: 24 }, (_, i) => { const h = (i * 0.381966) % 1, f = (k) => { const x = (k + h * 12) % 12; return 0.52 - 0.15 * Math.max(-1, Math.min(x - 3, 9 - x, 1)); }; return [f(0), f(8), f(4)]; });
 function sheds() {
   if (maps.sheds) return maps.sheds;
   const { to, order, traits: T } = geo, label = new Int32Array(to.length).fill(-1); let next = 0;
   // From the outlets upwards: a new watershed begins where a branch is large enough.
   const inflow = new Int32Array(to.length).fill(-1);
   for (const c of order) if (to[c] >= 0 && (inflow[to[c]] < 0 || T.area[c] > T.area[inflow[to[c]]])) inflow[to[c]] = c;
-  for (let k = order.length - 1; k >= 0; k--) { const c = order[k], t = to[c]; label[c] = t < 0 ? next++ : inflow[t] !== c && T.area[c] > state.minArea * 1e6 ? next++ : label[t]; }
+  for (let k = order.length - 1; k >= 0; k--) { const c = order[k], t = to[c]; label[c] = t < 0 ? (T.area[c] > state.minArea * 1e6 ? next++ : -1) : inflow[t] !== c && T.area[c] > state.minArea * 1e6 ? next++ : label[t]; }
   return (maps.sheds = label);
 }
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -438,7 +440,7 @@ function groundColours(r, f) {
   const s = geo.site, n = s.nx * s.ny, out = geo.rgb, t = [0, 0, 0], G = state.ground, set = (c, v) => { out[3 * c] = v[0]; out[3 * c + 1] = v[1]; out[3 * c + 2] = v[2]; };
   const grey = [0.44, 0.43, 0.41];
   if (G === 'latency' && maps.latencyFrame !== f) { maps.latency = latency(s, params(), f.depth); maps.latencyFrame = f; }
-  if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), last = r.frames.slice(-Math.ceil(730 / r.every)); for (const q of last) for (let c = 0; c < n; c++) w[c] += q.run[c] / last.length; maps.suit = suitability(s, f.depth, w, geo.traits); }
+  if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), d = new Float32Array(n), m = r.frames.length; for (const q of r.frames) for (let c = 0; c < n; c++) { w[c] += q.run[c] / m; d[c] += q.depth[c] / m; } const v = suitability(s, d, w, geo.traits), top = Float32Array.from(geo.order, (c) => v[c]).sort()[Math.floor(0.98 * geo.order.length)] || 1; maps.suit = v.map((x) => Math.min(1, x / top)); }
   const other = G === 'diff' && runs.now && runs.plan ? [runs.now.frames[frame], runs.plan.frames[frame]] : null, L = G === 'sheds' ? sheds() : null;
   for (const c of geo.order) {
     if (G === 'table') ramp('depth', Math.sqrt(f.depth[c] / 100 / 60), t);
@@ -449,7 +451,7 @@ function groundColours(r, f) {
     else if (G === 'latency') ramp('depth', (Math.log10(Math.max(0.1, maps.latency.years[c])) + 1) / 3, t);
     else if (G === 'suit') { const v = Math.pow(maps.suit[c], 1.6); t[0] = 0.27 + 0.05 * v; t[1] = 0.26 + 0.62 * v; t[2] = 0.25 + 0.42 * v; if (s.slide?.[c]) { t[0] = 0.5; t[1] = 0.28; t[2] = 0.24; } }
     else if (G === 'diff') { const d = other?.[0] && other[1] ? (other[0].depth[c] - other[1].depth[c]) / 100 : 0, m = Math.min(1, Math.sqrt(Math.abs(d) / 3)), k = d > 0 ? COLOURS.up : COLOURS.down; for (let a = 0; a < 3; a++) t[a] = grey[a] * (1 - m) + k[a] * m; }
-    else if (G === 'sheds') { set(c, HUES[L[c] % HUES.length]); continue; }
+    else if (G === 'sheds') { set(c, L[c] < 0 ? [0.3, 0.3, 0.3] : HUES[L[c] % HUES.length]); continue; }
     else if (G === 'cover') { set(c, COVER_COLOUR[s.cover[c]]); continue; }
     else if (G === 'geology') { set(c, GEO_RGB[s.looseName[c] ?? s.rockName[c]] ?? grey); continue; }
     else { set(c, grey); continue; }
@@ -479,7 +481,7 @@ function paint() {
   const flow = flowsAt(r, f), big = Math.max(20, ...flow), on = new Set(picked(s));
   view.update({
     colour: groundColours(r, f), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table,
-    springs: s.springs.map((q, i) => ({ x: q.e - s.E, y: q.n - s.N, show: state.dots && q.kind !== 'ditch', size: 0.34 + 0.9 * Math.sqrt(flow[i] / big), colour: flow[i] > 0.5 ? (on.has(i) ? COLOURS.spring : [0.22, 0.5, 0.66]) : on.has(i) ? COLOURS.dry : [0.55, 0.28, 0.24] }))
+    springs: s.springs.map((q, i) => ({ x: q.e - s.E, y: q.n - s.N, show: state.dots && q.kind !== 'ditch' && !!view.valid[view.fineOf(q.cell)], size: 0.34 + 0.9 * Math.sqrt(flow[i] / big), colour: flow[i] > 0.5 ? (on.has(i) ? COLOURS.spring : [0.22, 0.5, 0.66]) : on.has(i) ? COLOURS.dry : [0.55, 0.28, 0.24] }))
   });
   let most = 1; for (const c of geo.order) if (f.run[c] > most) most = f.run[c];
   view.setStreams(f.run, Math.max(5, most), state.streams);
@@ -896,7 +898,7 @@ addEventListener('keydown', (e) => {
 function setPlaying(on) {
   if (!on && film?.kind && playing && !film.finishing) { playing = false; finishFilm(); return; }
   const r = shownRun(); if (on && r && frame >= r.frames.length - 1) frame = 0;
-  playing = on; follow = false; $('playButton').textContent = on ? 'PAUSE' : 'PLAY'; $('playButton').classList.toggle('active', on);
+  playing = on; $('playButton').textContent = on ? 'PAUSE' : 'PLAY'; $('playButton').classList.toggle('active', on);
   if (!runs.now?.worker && !runs.plan?.worker) setStatus(on ? 'RUNNING' : 'READY');
 }
 function setStatus(t) { $('status').textContent = t; }
@@ -1006,8 +1008,8 @@ const map = new SiteMap($('mapDialog'), (req) => { parent = null; ops = []; load
 $('mapDialog').addEventListener('close', () => { if (site) syncAll(); });
 $('playButton').addEventListener('click', () => setPlaying(!playing));
 $('resetButton').addEventListener('click', () => { setPlaying(false); frame = 0; $('timeline').value = 0; redraw(); });
-$('timeline').addEventListener('input', (e) => { if (playing) setPlaying(false); follow = false; frame = +e.target.value; redraw(); });
-const seek = (e) => { const r = shownRun(); if (!r?.frames.length) return; const b = $('chartCanvas').getBoundingClientRect(), d = r.from + ((e.clientX - b.left - axis.x0) / (axis.x1 - axis.x0)) * axis.total; let k = r.frames.findIndex((f) => f.day >= d); if (k < 0) k = r.frames.length - 1; if (playing) setPlaying(false); follow = false; frame = k; $('timeline').value = k; redraw(); };
+$('timeline').addEventListener('input', (e) => { if (playing) setPlaying(false); frame = +e.target.value; goal = shownFrame()?.day ?? goal; redraw(); });
+const seek = (e) => { const r = shownRun(); if (!r?.frames.length) return; const b = $('chartCanvas').getBoundingClientRect(), d = r.from + ((e.clientX - b.left - axis.x0) / (axis.x1 - axis.x0)) * axis.total; let k = r.frames.findIndex((f) => f.day >= d); if (k < 0) k = r.frames.length - 1; if (playing) setPlaying(false); frame = k; goal = r.frames[k].day; $('timeline').value = k; redraw(); };
 $('chartCanvas').addEventListener('pointerdown', (e) => { e.target.setPointerCapture(e.pointerId); seek(e); }); $('chartCanvas').addEventListener('pointermove', (e) => { if (e.buttons) seek(e); });
 $('openDescription').addEventListener('click', () => $('descriptionDialog').showModal());
 $('closeDescription').addEventListener('click', () => $('descriptionDialog').close());
