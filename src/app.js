@@ -750,6 +750,7 @@ function notes() {
     s.flight ? `TERRAIN: swissALTI3D, flown ${s.flight[0] === s.flight[1] ? s.flight[0] : s.flight.join('–')}.` : `TERRAIN: swissALTI3D, one height every ${s.dx / 2} m.`,
     `SPRINGS: ${s.counts.springs} on the geological map, ${s.springs.filter((q) => q.captured).length} model cells with captured ones.`,
     s.missing.includes('thickness') ? 'GROUND: thickness of the deposits not available here, 4 m assumed.' : `GROUND: deposits up to ${Math.round(Math.max(...s.thickness))} m thick, GeoCover and thickness model.`,
+    ...(s.missing.includes('cover') ? ['LAND COVER: could not be read, meadow assumed. The results are not reliable. Choose the place again.'] : []),
     ...(s.tracers.length ? [`TRACER TESTS: ${s.tracers.length} injections on the FOEN register, last ${String(s.tracers.map((t) => t.date).sort((a, b) => String(a).split('.').reverse().join('').localeCompare(String(b).split('.').reverse().join(''))).at(-1))}.`] : []),
     s.dx >= 90 ? 'VALLEY SCALE: for comparing areas and strategies. OPEN A DETAIL gives finer cells for one slope; your works come along.' : 'SLOPE SCALE: draw single works here.'
   ]).map((t) => el('div', { textContent: t })));

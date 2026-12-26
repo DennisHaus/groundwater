@@ -214,13 +214,15 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   const grid = { nx, ny, dx, E, N }, box = [E, N, E + nx * dx, N + ny * dx];
   status('TERRAIN');
   const names = ['loose', 'rock', 'areas', 'points', 'thickness', 'cover', 'tracers'];
-  const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 2700, tracers: 5000 };
+  const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 1390, // larger boxes come back empty
+     tracers: 5000 };
   const missing = [];
   const [dem, ...parts] = await Promise.all([
     terrain(box, dx, status),
-    ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2018' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }))
+    ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2023' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }))
   ]);
   const got = Object.fromEntries(names.map((k, i) => [k, parts[i]]));
+  if (!got.cover.length && !missing.includes('cover')) missing.push('cover');
   status('GRID');
 
   const z = new Float64Array(n), inside = new Uint8Array(n);
