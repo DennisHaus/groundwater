@@ -787,3 +787,5 @@ button:disabled { opacity: 0.35; cursor: default; }
 .works button { min-height: 22px; padding: 0 8px; }
 .description-dialog table { margin-bottom: 0.75rem; }
 @media (max-width: 850px) { #viewer { height: 86vh; } #legends { display: none; } }
+#hint { max-width: calc(100% - 340px); }
+#clock { max-width: 290px; }

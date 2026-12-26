@@ -268,7 +268,7 @@ async function load(req, keep = false) {
 
 function opened(fresh) {
   chosen = null; masks = null; maps = {}; why = null; sectionPoints = null; frame = 0; geo = null; goal = null; runs = { now: null, plan: null };
-  if (fresh) { variants = []; observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = state.place === 'feldis' ? 110 : 0; }
+  if (fresh) { variants = []; observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
   if (state.pick === 'one' || (state.pick === 'group' && state.place !== 'feldis')) state.pick = 'captured';
   let lo = Infinity, hi = -Infinity; for (let c = 0; c < site.z.length; c++) if (site.inside[c]) { lo = Math.min(lo, site.z[c]); hi = Math.max(hi, site.z[c]); }
   site.lo = lo; site.hi = hi;
@@ -594,7 +594,7 @@ function drawSection(r, f) {
       const y0 = Y(c.z) + D(EDGES[l]); g.fillRect(X(q), y0, wide, Y(c.z) + D(EDGES[l + 1]) - y0 + 0.5);
     }
     if (c.depth < DEPTH) { g.fillStyle = 'rgb(26,82,170)'; const y = Y(c.z) + D(c.depth); g.fillRect(X(q), y, wide, Y(c.z) + D(DEPTH) - y); }
-    if (c.snow > 5) { g.fillStyle = '#fff'; const t = Math.min(14, Math.sqrt(c.snow) * 0.6); g.fillRect(X(q), Y(c.z) - t, wide, t); }
+    if (c.snow > 5) { g.fillStyle = '#fff'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(X(q), Y(c.z) - t, wide, t); }
   }
   const path = (fn) => { g.beginPath(); let pen = false; col.forEach((c, q) => { if (!c) { pen = false; return; } const y = fn(c); if (pen) g.lineTo(X(q), y); else g.moveTo(X(q), y); pen = true; }); };
   path((c) => Y(c.z) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(255,225,170,.75)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
@@ -746,7 +746,7 @@ function notes() {
   const s = site, show = (key, on) => fields[key].wrap.classList.toggle('hidden', !on), km = (v) => fmt(v / 1000);
   $('siteNote').replaceChildren(...(s.invented ? ['An invented slope with invented weather, to see the principle. It needs no connection.'] : [
     `${km(s.nx * s.dx)} × ${km(s.ny * s.dx)} km, ${Math.round(s.lo)} to ${Math.round(s.hi)} m, cells of ${s.dx} m.`,
-    `TERRAIN: swissALTI3D, flown ${s.flight[0] === s.flight[1] ? s.flight[0] : s.flight.join('–')}.`,
+    s.flight ? `TERRAIN: swissALTI3D, flown ${s.flight[0] === s.flight[1] ? s.flight[0] : s.flight.join('–')}.` : `TERRAIN: swissALTI3D, one height every ${s.dx / 2} m.`,
     `SPRINGS: ${s.counts.springs} on the geological map, ${s.springs.filter((q) => q.captured).length} model cells with captured ones.`,
     s.missing.includes('thickness') ? 'GROUND: thickness of the deposits not available here, 4 m assumed.' : `GROUND: deposits up to ${Math.round(Math.max(...s.thickness))} m thick, GeoCover and thickness model.`,
     ...(s.tracers.length ? [`TRACER TESTS: ${s.tracers.length} injections on the FOEN register, last ${String(s.tracers.map((t) => t.date).sort((a, b) => String(a).split('.').reverse().join('').localeCompare(String(b).split('.').reverse().join(''))).at(-1))}.`] : []),

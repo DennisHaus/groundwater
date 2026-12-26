@@ -18,11 +18,11 @@ export const MAX_SIDE = 30000, MAX_CELLS = 60000;
 /** Cell size that keeps a model quick: about 12 000 cells. */
 export const goodCell = (area) => { const c = Math.sqrt(area / 12000); return [5, 8, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250].find((v) => v >= c * 0.93) ?? 300; };
 
-async function json(url) {
+async function json(url, options) {
   let last;
   for (let k = 0; k < 4; k++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, options);
       if (r.ok) return await r.json();
       last = new Error(`${new URL(url).host} answered ${r.status}`);
       if (r.status < 500 && r.status !== 429) break;
@@ -113,6 +113,42 @@ async function heights(box, R, status) {
   };
 }
 
+/** The same terrain as single points from the height service: light enough for whole valleys. */
+async function sampled(box, R, status) {
+  const cols = Math.ceil((box[2] - box[0]) / R) + 1, rows = Math.ceil((box[3] - box[1]) / R) + 1, z = new Float32Array(cols * rows).fill(NaN);
+  const per = Math.max(1, Math.floor(2400 / cols)), jobs = []; for (let r = 0; r < rows; r += per) jobs.push(r);
+  let i = 0, done = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (i < jobs.length) {
+      const r0 = jobs[i++], line = [], cell = [];
+      // One line that runs to and fro over the points of a few rows.
+      for (let r = r0; r < Math.min(rows, r0 + per); r++) for (let k = 0; k < cols; k++) { const c = (r - r0) % 2 ? cols - 1 - k : k; line.push([+(box[0] + c * R).toFixed(1), +(box[1] + r * R).toFixed(1)]); cell.push(c + r * cols); }
+      const a = await json(`${API.replace('/api', '')}/profile.json?sr=2056&nb_points=2&distinct_points=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'LineString', coordinates: line }) });
+      for (const q of a) { const c = Math.round((q.easting - box[0]) / R), r = Math.round((q.northing - box[1]) / R), h = q.alts.DTM2 ?? q.alts.COMB; if (c >= 0 && c < cols && r >= 0 && r < rows && h > 0) z[c + r * cols] = h; }
+      status(`TERRAIN ${++done} / ${jobs.length}`);
+    }
+  }));
+  if (!z.some((v) => v > 0)) throw new Error('swisstopo has no terrain here');
+  return {
+    years: null,
+    at(e, n) {
+      const x = Math.min(cols - 1.001, Math.max(0, (e - box[0]) / R)), y = Math.min(rows - 1.001, Math.max(0, (n - box[1]) / R)), c = x | 0, r = y | 0, u = x - c, v = y - r, k = c + r * cols;
+      return (z[k] * (1 - u) + z[k + 1] * u) * (1 - v) + (z[k + cols] * (1 - u) + z[k + cols + 1] * u) * v;
+    }
+  };
+}
+
+/** Terrain files for a slope; for valleys, or when the files come too slowly, the height service. */
+async function terrain(box, dx, status) {
+  const light = () => sampled(box, dx / 2, status);
+  if (dx >= 75) return light();
+  let late = false;
+  const files = heights(box, dx < 20 ? 4 : 10, (t) => { if (!late) status(t); });
+  const first = await Promise.race([files.catch((e) => { console.warn(e); return null; }), new Promise((r) => setTimeout(r, 30000, null))]);
+  late = true;
+  return first ?? light();
+}
+
 // ----------------------------------------------------------------- geology
 
 // Hydraulic conductivity in m/s. Orders of magnitude from textbooks, not measured here.
@@ -176,20 +212,19 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   const dx = Math.max(cell, Math.ceil(Math.sqrt(((e - w) * (nn - s)) / MAX_CELLS)));
   const E = w - dx, N = s - dx, nx = Math.ceil((e - w) / dx) + 2, ny = Math.ceil((nn - s) / dx) + 2, n = nx * ny;
   const grid = { nx, ny, dx, E, N }, box = [E, N, E + nx * dx, N + ny * dx];
-  const R = dx >= 90 ? 20 : dx < 20 ? 4 : 10; // reading resolution
   status('TERRAIN');
   const names = ['loose', 'rock', 'areas', 'points', 'thickness', 'cover', 'tracers'];
   const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 2700, tracers: 5000 };
   const missing = [];
   const [dem, ...parts] = await Promise.all([
-    heights(box, R, status),
+    terrain(box, dx, status),
     ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2018' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }))
   ]);
   const got = Object.fromEntries(names.map((k, i) => [k, parts[i]]));
   status('GRID');
 
   const z = new Float64Array(n), inside = new Uint8Array(n);
-  const m = Math.max(1, Math.min(5, Math.round(dx / R)));
+  const m = dem.years ? Math.max(1, Math.min(5, Math.round(dx / 10))) : 2;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     let sum = 0;
     for (let b = 0; b < m; b++) for (let a = 0; a < m; a++) sum += dem.at(E + (i + (a + 0.5) / m) * dx, N + (j + (b + 0.5) / m) * dx);
@@ -199,7 +234,7 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   // Cells beside the outline, or where a tile is missing, take the height of a neighbour.
   for (let k = 0, open = 1; k < 50 && open; k++) { open = 0; const o = z.slice(); for (let c = 0; c < n; c++) if (!Number.isFinite(o[c])) { const v = [c - 1, c + 1, c - nx, c + nx].map((q) => o[q]).find(Number.isFinite); if (v !== undefined) z[c] = v; else open++; } }
   // Finer surface for the drawing.
-  const fold = Math.max(1, Math.min(4, Math.floor(Math.sqrt(260000 / n)), Math.round(dx / R)));
+  const fold = Math.max(1, Math.min(4, Math.floor(Math.sqrt(260000 / n)), dem.years ? Math.round(dx / 10) : 3));
   const fx = nx * fold, fy = ny * fold, fine = new Float32Array(fx * fy);
   for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) { const v = dem.at(E + ((i + 0.5) * dx) / fold, N + ((j + 0.5) * dx) / fold); fine[i + j * fx] = Number.isFinite(v) ? v : z[((i / fold) | 0) + ((j / fold) | 0) * nx]; }
 
