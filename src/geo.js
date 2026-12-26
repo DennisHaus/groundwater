@@ -35,21 +35,21 @@ export async function search(text) {
   return (j.results || []).map((x) => ({ label: x.attrs.label.replace(/<[^>]+>/g, ''), e: x.attrs.y, n: x.attrs.x }));
 }
 
-async function identify(layer, box) {
+async function identify(layer, box, more = '') {
   const b = box.map((v) => v.toFixed(1)).join(','), out = [];
   for (let off = 0; off < 4000; off += 200) {
-    const j = await json(`${API}/MapServer/identify?geometryType=esriGeometryEnvelope&geometry=${b}&imageDisplay=800,800,96&mapExtent=${b}&tolerance=0&sr=2056&lang=de&geometryFormat=geojson&offset=${off}&layers=all:${layer}`);
+    const j = await json(`${API}/MapServer/identify?geometryType=esriGeometryEnvelope&geometry=${b}&imageDisplay=800,800,96&mapExtent=${b}&tolerance=0&sr=2056&lang=de&geometryFormat=geojson&offset=${off}&layers=all:${layer}${more}`);
     out.push(...(j.results || []));
     if ((j.results || []).length < 200) break;
   }
   return out;
 }
 /** Everything of a layer inside a box, in parallel tiles. */
-async function collect(layer, [e0, n0, e1, n1], step) {
+async function collect(layer, [e0, n0, e1, n1], step, more) {
   const tiles = [], found = new Map();
   for (let e = e0; e < e1; e += step) for (let n = n0; n < n1; n += step) tiles.push([e, n, Math.min(e1, e + step), Math.min(n1, n + step)]);
   let i = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => { while (i < tiles.length) for (const x of await identify(layer, tiles[i++])) found.set(x.id ?? x.featureId ?? found.size, x); }));
+  await Promise.all(Array.from({ length: 6 }, async () => { while (i < tiles.length) for (const x of await identify(layer, tiles[i++], more)) found.set(x.id ?? x.featureId ?? found.size, x); }));
   return [...found.values()];
 }
 
@@ -72,7 +72,7 @@ function degrees([e, n]) {
 
 /** swissALTI3D as one height grid (2 m tiles, thinned while reading for large areas). */
 async function heights(box, R, status) {
-  const a = degrees([box[0], box[1]]), b = degrees([box[2], box[3]]), files = new Map();
+  const a = degrees([box[0] - 200, box[1] - 200]), b = degrees([box[2] + 200, box[3] + 200]), files = new Map();
   let url = `${STAC}?limit=100&bbox=${[...a, ...b].map((v) => v.toFixed(5)).join(',')}`;
   for (let k = 0; k < 8 && url; k++) {
     const j = await json(url);
@@ -177,11 +177,11 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   const R = 10; // reading resolution
   status('TERRAIN');
   const names = ['loose', 'rock', 'areas', 'points', 'thickness', 'cover', 'tracers'];
-  const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 1400, tracers: 5000 };
+  const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 2700, tracers: 5000 };
   const missing = [];
   const [dem, ...parts] = await Promise.all([
     heights(box, R, status),
-    ...names.map((k) => collect(LAYER[k], box, steps[k]).catch((err) => { console.warn(k, err); missing.push(k); return []; }))
+    ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2018' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }))
   ]);
   const got = Object.fromEntries(names.map((k, i) => [k, parts[i]]));
   status('GRID');
@@ -194,10 +194,12 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
     z[i + j * nx] = sum / (m * m);
     inside[i + j * nx] = insidePolygon(E + (i + 0.5) * dx, N + (j + 0.5) * dx, polygon) && Number.isFinite(sum) ? 1 : 0;
   }
+  // Cells beside the outline, or where a tile is missing, take the height of a neighbour.
+  for (let k = 0, open = 1; k < 50 && open; k++) { open = 0; const o = z.slice(); for (let c = 0; c < n; c++) if (!Number.isFinite(o[c])) { const v = [c - 1, c + 1, c - nx, c + nx].map((q) => o[q]).find(Number.isFinite); if (v !== undefined) z[c] = v; else open++; } }
   // Finer surface for the drawing.
   const fold = Math.max(1, Math.min(4, Math.floor(Math.sqrt(260000 / n)), Math.round(dx / R)));
   const fx = nx * fold, fy = ny * fold, fine = new Float32Array(fx * fy);
-  for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) fine[i + j * fx] = dem.at(E + ((i + 0.5) * dx) / fold, N + ((j + 0.5) * dx) / fold);
+  for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) { const v = dem.at(E + ((i + 0.5) * dx) / fold, N + ((j + 0.5) * dx) / fold); fine[i + j * fx] = Number.isFinite(v) ? v : z[((i / fold) | 0) + ((j / fold) | 0) * nx]; }
 
   // Thickness of the loose deposits: 250 m squares, smoothed between their centres.
   const thickness = new Float32Array(n).fill(got.thickness.length ? 0 : 4);
