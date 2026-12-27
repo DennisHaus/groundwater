@@ -23,12 +23,12 @@ function run({ site, params, w, from, spin, every, frames = true, state = null, 
     const r = s.step({ p: w.p[k], t: w.t[k], zp: w.zp, zt: w.zt, day: yearDay(d) }, w.gradient);
     if (d < from) { if (performance.now() - told > 200) { told = performance.now(); postMessage({ type: 'progress', done: (d - first) / total }); } continue; }
     r.t = w.t[k] + w.gradient.temp * (meanZ - w.zt);
-    r.recharge -= r.seep;
+    r.recharge = r.fresh; // without water that only came out and seeped in again
     for (const key of COLUMNS) days.push(key === 't' ? r.t : r[key] * 1000);
     // Wet ground beside a spring takes up and gives back water in turns from one day to the next.
     // The mean of two days takes this jitter of the calculation out and keeps the amount.
     for (let q = 0; q < ns; q++) { flows.push(0.5 * (s.spring[q] + (before[q] ?? s.spring[q]))); before[q] = s.spring[q]; }
-    for (let c = 0; c < n; c++) { runSum[c] += s.run[c]; fresh[c] += s.recharge[c] - s.seep[c]; taken[c] += s.into[c]; lost[c] += s.leak[c]; }
+    for (let c = 0; c < n; c++) { runSum[c] += s.run[c]; fresh[c] += s.fresh[c]; taken[c] += s.into[c]; lost[c] += s.leak[c]; }
     count++;
     if (count === every || d === w.to) {
       const f = { day: d, days: Float32Array.from(days), flows: Float32Array.from(flows) };

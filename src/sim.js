@@ -155,6 +155,8 @@ export class GroundSim {
     this.run = F();                           // surface water passing through, m
     this.seep = F();                          // groundwater reaching the surface, m
     this.recharge = F(); this.into = F();     // water arriving at the groundwater, water taken up by the soil, m
+    this.fresh = F();                         // part of it that is rain and melt, not water that came out of the ground before
+    this.share = F().fill(1);                 // share of rain and melt in the water of the soil
     this.leak = F();                          // from the loose ground into the rock, m a day
     this.need = F(); this.lack = F();         // summed plant demand and what is missing, m
     this.head = new Float64Array(n); this.hang = new Float64Array(n); this.T = new Float64Array(n); this.sy = F();
@@ -243,7 +245,7 @@ export class GroundSim {
       entry.set(c, best);
     }
     const after = new Uint8Array(coarse); for (const f of d.order) if (outTo[f] >= 0) after[outTo[f]] = 1; for (const c of this.down) if (after[c] && !refined[c] && to[c] >= 0) after[to[c]] = 1;
-    this.fine = { n, h, order: d.order, to: d.to, sub: F.sub, pit, exit: Int32Array.from(exit), vol: Float64Array.from(vol), wide: Float64Array.from(wide), lists: lists.map((l) => [...l]), held: new Float64Array(exit.length), gather: new Float64Array(exit.length), drunk: new Float64Array(exit.length), micro, outTo, entry, after, run: new Float64Array(n), next: new Float64Array(n), into: new Float32Array(n), pool: new Float64Array(N.z.length), rain: new Float64Array(N.z.length), kept: new Float64Array(N.z.length), wet: false };
+    this.fine = { n, h, order: d.order, to: d.to, sub: F.sub, pit, exit: Int32Array.from(exit), vol: Float64Array.from(vol), wide: Float64Array.from(wide), lists: lists.map((l) => [...l]), held: new Float64Array(exit.length), gather: new Float64Array(exit.length), drunk: new Float64Array(exit.length), micro, outTo, entry, after, run: new Float64Array(n), next: new Float64Array(n), into: new Float32Array(n), pool: new Float64Array(N.z.length), rain: new Float64Array(N.z.length), kept: new Float64Array(N.z.length), sky: new Float64Array(N.z.length), wet: false };
   }
 
   /** Groundwater in the rock when its table stands `depth` below ground. */
@@ -307,9 +309,9 @@ export class GroundSim {
   able(c) { const room = Math.max(0, this.full[c] - this.soil[c]), gap = this.first(c); return Math.min(this.inf[c] * this.frost, room + 0.5 * this.k[c * LAYERS]) * (gap < 1 ? Math.max(0, gap) : 1); }
 
   /** The water `into` on its way through soil, loose ground and rock. Returns what the soil cannot hold. */
-  column(c, into, pet, sum) {
+  column(c, into, pet, sum, rain) {
     const { p, soil, field, full, k, phi, wet, U, V, recharge, w } = this, L = LAYERS, o = c * L, a = w[c]; let back = 0;
-    this.into[c] += into;
+    this.into[c] += into; if (into > 0) this.share[c] += (Math.min(1, rain) - this.share[c]) * (into / (into + soil[c] + 0.05));
     const past = into * p.bypass, kTop = k[o]; soil[c] += into - past;
     let flux = past;
     if (soil[c] > field[c]) { const d = Math.min((soil[c] - field[c]) * 0.35, kTop); soil[c] -= d; flux += d; }
@@ -330,7 +332,7 @@ export class GroundSim {
       if (EDGES[i + 1] >= hang || i === last) { for (let j = i; j <= last; j++) { flux += wet[o + j]; wet[o + j] = 0; } recharge[c] += flux; break; }
       through(i);
     }
-    U[c] += recharge[c]; sum.recharge += recharge[c] * a;
+    U[c] += recharge[c]; sum.recharge += recharge[c] * a; this.fresh[c] = recharge[c] * this.share[c]; sum.fresh += this.fresh[c] * a;
     // From there into the rock, and down to its water table.
     const deep = this.z[c] - this.head[c]; let x = Math.min(U[c], this.kv[c]); if (this.V[c] >= this.cumV[c * (L + 1) + L] - 1e-9) x = 0;
     U[c] -= x; this.leak[c] = x; sum.deep += x * a; flux = x;
@@ -350,13 +352,13 @@ export class GroundSim {
     const { order, to, down, dx, pond, run, seep, store, refined, fine: F, coarse } = this, A = dx * dx, month = w.day / 30.4;
     // Hours over which the day's rain falls: showers in summer, long rain in winter.
     const hours = month > 4.5 && month < 9 ? 4 : 10;
-    const sum = { p: 0, melt: 0, et: 0, runoff: 0, recharge: 0, deep: 0, seep: 0, springs: 0, edge: 0, deficit: 0, irrigation: 0 };
-    run.fill(0); this.recharge.fill(0); this.into.fill(0);
+    const sum = { p: 0, melt: 0, et: 0, runoff: 0, recharge: 0, fresh: 0, deep: 0, seep: 0, springs: 0, edge: 0, deficit: 0, irrigation: 0 };
+    run.fill(0); this.recharge.fill(0); this.fresh.fill(0); this.into.fill(0);
     const large = (c) => {
-      this.sky(c, w, g, sum); let pet = this.pet; const W = this.on + run[c] + seep[c] + pond[c], able = this.able(c); let into = Math.min(W, able * (hours / 24)), rest = W - into;
+      this.sky(c, w, g, sum); let pet = this.pet; this.on0 = this.on; const W = this.on + run[c] + seep[c] + pond[c], able = this.able(c); let into = Math.min(W, able * (hours / 24)), rest = W - into;
       const held = Math.min(rest, store[c]); rest -= held; const later = Math.min(held, able - into); into += later;
       let left = held - later; const dry = Math.min(left, pet); left -= dry; pet -= dry; sum.et += dry * this.w[c]; pond[c] = left;
-      rest += this.column(c, into, pet, sum); run[c] = rest;
+      rest += this.column(c, into, pet, sum, W > 0 ? this.on0 / W : 1); run[c] = rest;
       const t = to[c]; if (t < 0) sum.runoff += rest * this.w[c]; else if (F && refined[t]) { const e = F.entry.get(c); if (F.after[c]) F.next[e] += rest * A; else F.run[e] += rest * A; } else run[t] += rest;
     };
     // From the ridge to the valley. Works lie between what flows to them and what they flow to.
@@ -376,7 +378,7 @@ export class GroundSim {
   small(w, g, hours, sum) {
     const F = this.fine, { coarse, nest: N, seep, w: W } = this, m = N.z.length, a = N.g ** 2, h2 = F.h * F.h, share = h2 / a, rate = this.rate_ ??= new Float64Array(m), pets = this.pets_ ??= new Float64Array(m), got = this.got_ ??= new Float64Array(m);
     let any = false;
-    for (let q = 0; q < m; q++) { const c = coarse + q; this.sky(c, w, g, sum); pets[q] = this.pet; const x = this.on + seep[c] + F.kept[q] / a; F.kept[q] = 0; F.rain[q] = x * a; if (x > 1e-7) any = true; rate[q] = this.inf[c] * this.frost; F.pool[q] = this.able(c) * a; got[q] = 0; }
+    for (let q = 0; q < m; q++) { const c = coarse + q; this.sky(c, w, g, sum); pets[q] = this.pet; F.sky[q] = this.on; const x = this.on + seep[c] + F.kept[q] / a; F.kept[q] = 0; F.rain[q] = x * a; if (x > 1e-7) any = true; rate[q] = this.inf[c] * this.frost; F.pool[q] = this.able(c) * a; got[q] = 0; }
     const { run, next, order, to, sub, pit, exit, gather, held, vol, wide, drunk, lists, micro, outTo, into } = F, fast = hours / 24;
     for (let f = 0; f < next.length; f++) if (next[f] > 0) { run[f] += next[f]; next[f] = 0; any = true; }
     if (!any) for (const f of F.entry.values()) if (run[f] > 0) { any = true; break; }
@@ -397,7 +399,7 @@ export class GroundSim {
     // Water that left through a cell of the works shows as flow there.
     for (let q = 0; q < m; q++) {
       const c = coarse + q; let pet = pets[q]; const dry = Math.min(F.kept[q], pet * a); F.kept[q] -= dry; pet -= dry / a; sum.et += dry / this.total;
-      const back = this.column(c, got[q] / a, pet, sum); if (back > 0) F.kept[q] += back * a; void W;
+      const back = this.column(c, got[q] / a, pet, sum, got[q] > 0 ? (F.sky[q] * a) / got[q] : 1); if (back > 0) F.kept[q] += back * a; void W;
     }
   }
 
