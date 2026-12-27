@@ -1190,7 +1190,7 @@ function notes() {
     `Measured since 1981, °C per ten years: ${T0.map((q, i) => `${seasons[i]} ${per(q.warming)}`).join(', ')}. Rain per ten years: ${rain.length ? rain.join(', ') + '; the other seasons show no trend beyond chance' : 'no season shows a trend beyond chance, so it stays unchanged'}.`,
     ...(far ? [{ trend: 'CONTROL WITH EXTRAPOLATED DATA: these trends continue in a straight line.', today: 'Real years in the climate of today, without further warming.', two: 'Climate CH2025: +1.6 °C, summer +2.1 °C against 1991–2020, reached in 2050. Summer rain −5 % and winter rain +5 % are assumptions.', three: 'Climate CH2025: +2.9 °C, summer +3.6 °C against 1991–2020, reached in 2100 and unchanged afterwards. Summer rain −15 % and winter rain +10 % are assumptions.' }[state.path],
       'AS IT IS and DESIGN get exactly the same weather. The years are real ones in a drawn order: read periods, not single years.', 'The table shows means of thirty years. The driest month is the lowest within them.',
-      ...(runs.now && !runs.now.ready ? ['A century takes one to three minutes. You can look around meanwhile.'] : [])] : ['Choose a year to calculate beyond today.'])
+      ...(runs.now && !runs.now.ready ? ['A century takes three to six minutes. You can look around meanwhile.'] : [])] : ['Choose a year to calculate beyond today.'])
   ].map((t) => el('div', { textContent: t })));
   const ahead = state.ahead !== 'none';
   show('aheadYears', ahead); show('climate', ahead); for (const k of ['warming', 'summerWarming', 'summer', 'winter']) show(k, ahead && state.climate !== 'now');
