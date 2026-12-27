@@ -32,7 +32,10 @@ export const DEFAULTS = {
   poresRock: 0.03,
   decay: 50,           // m, depth over which rock conductivity falls to 1/e
   loosen: 5,           // × conductivity of the rock below steep slopes, where it has opened
-  leak: 0.1,           // conductivity of the rock downwards, as a share of that along the slope
+  leak: 0.02,          // conductivity of the rock downwards, as a share of that along the slope
+  weathered: 8,        // m, jointed and weathered top of the rock, part of the upper storey
+  joints: 10,          // × conductivity of the rock in it
+  poresJoints: 0.05,   // drainable porosity of it
   fieldWater: 0.17,    // water plants can use, m per m of soil
   bypass: 0.1,         // share of infiltration that runs through cracks past the roots
   degreeDay: 0.0038,   // snow melt, m per °C and day
@@ -166,25 +169,25 @@ export class GroundSim {
     this.inf = new Float32Array(n); this.hold = new Float32Array(n); this.store = new Float32Array(n); this.kc = new Float32Array(n);
     this.k = new Float32Array(n * L); this.phi = new Float32Array(n * L); this.part = new Float32Array(n * L);
     this.cumV = new Float64Array(n * (L + 1)); this.cumT = new Float64Array(n * (L + 1)); // rock, from the base upwards
-    this.cap = new Float32Array(n); this.ku = new Float32Array(n); this.kv = new Float32Array(n); this.last = new Uint8Array(n);
+    this.H = new Float32Array(n); this.pu = new Float32Array(n); this.cap = new Float32Array(n); this.ku = new Float32Array(n); this.kv = new Float32Array(n); this.last = new Uint8Array(n);
     for (const c of order) {
-      const v = COVERS[this.cover[c]], root = Math.max(0.05, v.root * (D.root[c] || 1)), b = this.b[c];
+      const v = COVERS[this.cover[c]], root = Math.max(0.05, v.root * (D.root[c] || 1)), loose = this.b[c], b = this.H[c] = loose + p.weathered, pores = this.pu[c] = (loose * p.poresLoose + p.weathered * p.poresJoints) / b;
       this.field[c] = root * p.fieldWater * (this.cover[c] === COVER.BARE ? 0.5 : 1);
       this.full[c] = this.field[c] + root * 0.18;
       this.inf[c] = (v.infiltration * p.infiltration * (D.infiltrate[c] || 1) * 24) / 1000; // m/day at full rate
       this.hold[c] = v.hold * (D.kc[c] || 1); this.kc[c] = v.kc * (D.kc[c] || 1);
       this.store[c] = v.pond + (c < coarse ? Math.max(D.store[c], this.fill[c] > 0.15 ? Math.min(this.fill[c], 5) : 0) : 0);
-      const wall = D.barrier[c], rock = this.kr[c] * p.rock * (1 + (p.loosen - 1) * this.open[c]) * DAY, loose = this.kl[c] * p.loose * DAY;
-      this.cap[c] = p.poresLoose * b; this.kv[c] = rock * p.leak;
-      this.ku[c] = loose * (wall >= b ? 0.02 : 1 - (0.98 * wall) / Math.max(b, 0.01)); // a wall closes the loose ground from the top down
+      const wall = D.barrier[c], rock = this.kr[c] * p.rock * (1 + (p.loosen - 1) * this.open[c]) * DAY, kl = this.kl[c] * p.loose * DAY, kj = Math.max(rock, this.kr[c] * p.rock * p.joints * DAY), ku = (loose * kl + p.weathered * Math.min(kj, kl)) / b;
+      this.cap[c] = pores * b; this.kv[c] = rock * p.leak;
+      this.ku[c] = ku * (wall >= b ? 0.02 : 1 - (0.98 * wall) / Math.max(b, 0.01)); // a wall closes the loose ground from the top down
       let last = 0;
       for (let q = 0; q < L; q++) {
         const top = EDGES[q], low = EDGES[q + 1], h = low - top, share = Math.max(0, Math.min(1, (b - top) / h)), mid = Math.max(0, (Math.max(top, b) + low) / 2 - b), kr = rock * Math.exp(-mid / p.decay);
         const cut = wall > low ? 0.02 : wall > top ? 0.02 + (0.98 * (low - wall)) / h : 1;
         if (share > 0) last = q;
         this.part[c * L + q] = share;
-        this.k[c * L + q] = (share * loose + (1 - share) * kr * p.leak) * 1; // downwards
-        this.phi[c * L + q] = share * p.poresLoose + (1 - share) * p.poresRock;
+        this.k[c * L + q] = share * (low <= loose ? kl : Math.min(kl, kj)) + (1 - share) * kr * p.leak; // downwards
+        this.phi[c * L + q] = share * (low <= loose ? p.poresLoose : pores) + (1 - share) * p.poresRock;
         this.cumT[c * (L + 1) + q] = (1 - share) * kr * cut * h; // moved into place below
       }
       this.last[c] = last;
@@ -213,7 +216,7 @@ export class GroundSim {
       }
     }
     this.level = Float64Array.from(this.springs, (s) => this.volumeAt(s.cell, s.depth));
-    this.levelU = Float64Array.from(this.springs, (s) => p.poresLoose * Math.max(0, this.b[s.cell] - s.depth));
+    this.levelU = Float64Array.from(this.springs, (s) => this.pu[s.cell] * Math.max(0, this.H[s.cell] - s.depth));
     this.base = Float64Array.from(this.z, (v) => v - DEPTH);
   }
 
@@ -254,7 +257,7 @@ export class GroundSim {
 
   /** Heads, transmissivity and yield from the stored volumes. */
   table() {
-    const L = LAYERS, { order, V, U, cumV, cumT, head, hang, T, sy, base, b, z } = this, pores = this.p.poresLoose;
+    const L = LAYERS, { order, V, U, cumV, cumT, head, hang, T, sy, base, H, pu, z } = this;
     for (let k = 0; k < order.length; k++) {
       const c = order[k], o = c * (L + 1), v = V[c];
       let u = 1;
@@ -262,15 +265,15 @@ export class GroundSim {
       const lo = cumV[o + u - 1], dv = cumV[o + u] - lo;
       let f = dv > 1e-9 ? (v - lo) / dv : 1; if (f > 1) f = 1; else if (f < 0) f = 0;
       const q = L - u, h = EDGES[q + 1] - EDGES[q];
-      head[c] = Math.min(z[c] - b[c], base[c] + (DEPTH - EDGES[q + 1]) + f * h);
+      head[c] = Math.min(z[c] - H[c], base[c] + (DEPTH - EDGES[q + 1]) + f * h);
       T[c] = cumT[o + u - 1] + f * (cumT[o + u] - cumT[o + u - 1]);
       sy[c] = Math.max(0.003, dv / h);
-      hang[c] = z[c] - b[c] + U[c] / pores;
+      hang[c] = z[c] - H[c] + U[c] / pu[c];
     }
   }
 
   start(depth = 40) {
-    for (const c of this.order) { this.V[c] = this.volumeAt(c, Math.max(depth, this.b[c])); this.U[c] = 0.1 * this.cap[c]; this.soil[c] = 0.7 * this.field[c]; }
+    for (const c of this.order) { this.V[c] = this.volumeAt(c, Math.max(depth, this.H[c])); this.U[c] = 0.1 * this.cap[c]; this.soil[c] = 0.7 * this.field[c]; }
     this.table();
   }
 
@@ -309,7 +312,7 @@ export class GroundSim {
     if (gap < 2 && short > 0) { const from = U[c] > 0.005 ? U : V, x = Math.min(short * (1 - Math.max(0, gap) / 2), 0.5 * from[c]); from[c] -= x; et += x; short -= x; }
     sum.et += et * a; this.lack[c] += short; sum.deficit += short * a;
     // Through the loose ground to the water that hangs in it.
-    const last = this.last[c], hang = this.b[c] - U[c] / p.poresLoose;
+    const last = this.last[c], hang = this.H[c] - U[c] / this.pu[c];
     const through = (i, low) => { // one layer: what leaves it below
       const cap = phi[o + i] * (EDGES[i + 1] - EDGES[i]), m = wet[o + i] + flux, f = m > cap ? 1 : m / cap; let out = k[o + i] * f * f * f; if (out > 0.9 * m) out = 0.9 * m; if (m - out > cap) out = m - cap; wet[o + i] = m - out; flux = out; void low;
     };
@@ -390,7 +393,7 @@ export class GroundSim {
   }
 
   lateral(sum) {
-    const { order, dx, V, U, head, hang, T, sy, out, cumV, springs, spring, level, levelU, seep, ea, eb, ew, area, w, cap, ku, kv, b } = this, L = LAYERS, pores = this.p.poresLoose;
+    const { order, dx, V, U, head, hang, T, sy, out, cumV, springs, spring, level, levelU, seep, ea, eb, ew, area, w, cap, ku, pu, H } = this, L = LAYERS;
     seep.fill(0); spring.fill(0); this.springTotal = 0;
     const steps = this.nest ? 8 : Math.max(4, Math.min(8, Math.ceil((1600 / (dx * dx)) * 4))), dt = 1 / steps, deepEvery = this.nest ? 1 : 2;
     for (let r = 0; r < steps; r++) {
@@ -401,7 +404,7 @@ export class GroundSim {
         // Water in the loose ground runs along the top of the rock.
         const du = hang[a] - hang[c], up = du > 0 ? a : c;
         if (U[up] > 1e-6 && du !== 0) {
-          let x = ku[up] * (U[up] / pores) * Math.abs(du) * ew[q] * dt; const lim = Math.min(0.2 * Math.abs(du) * pores * A, 0.3 * U[up] * A); if (x > lim) x = lim;
+          let x = ku[up] * (U[up] / pu[up]) * Math.abs(du) * ew[q] * dt; const lim = Math.min(0.2 * Math.abs(du) * Math.min(pu[a], pu[c]) * A, 0.3 * U[up] * A); if (x > lim) x = lim;
           U[up] -= x / area[up]; const lo = up === a ? c : a; U[lo] += x / area[lo];
         }
         if (!deep) continue;
@@ -411,10 +414,10 @@ export class GroundSim {
       }
       for (let q = 0; q < order.length; q++) {
         const c = order[q]; if (!(out[c] > 0)) continue;
-        const x = Math.min((T[c] * out[c] * dt) / dx, 0.3 * V[c]), y = Math.min((ku[c] * (U[c] / pores) * out[c] * dt) / dx, 0.3 * U[c]); V[c] -= x; U[c] -= y; sum.edge += (x + y) * w[c];
+        const x = Math.min((T[c] * out[c] * dt) / dx, 0.3 * V[c]), y = Math.min((ku[c] * (U[c] / pu[c]) * out[c] * dt) / dx, 0.3 * U[c]); V[c] -= x; U[c] -= y; sum.edge += (x + y) * w[c];
       }
       for (let q = 0; q < springs.length; q++) {
-        const c = springs[q].cell, u = Math.max(0, U[c] - levelU[q]) * Math.min(1, 2 * dt), v = springs[q].depth > b[c] ? Math.max(0, V[c] - level[q]) * Math.min(1, 2 * dt) : 0, x = u + v;
+        const c = springs[q].cell, u = Math.max(0, U[c] - levelU[q]) * Math.min(1, 2 * dt), v = springs[q].depth > H[c] ? Math.max(0, V[c] - level[q]) * Math.min(1, 2 * dt) : 0, x = u + v;
         if (x <= 0) continue;
         U[c] -= u; V[c] -= v; const m3 = x * area[c]; spring[q] += m3;
         // Captured water leaves through a pipe, a ditch leads to its lower end, a free spring runs on.
@@ -425,15 +428,14 @@ export class GroundSim {
         if (V[c] > top) { U[c] += V[c] - top; V[c] = top; }
         if (U[c] > cap[c]) { const x = U[c] - cap[c]; seep[c] += x; sum.seep += x * w[c]; U[c] = cap[c]; }
       }
-      void kv;
     }
     this.table();
   }
 
   /** Water in a layer, share of its volume. Loose ground holds about 0.2 when full, rock 0.03. */
   water(c, layer) {
-    const top = EDGES[layer], low = EDGES[layer + 1], b = this.b[c], s = this.U[c] / this.p.poresLoose, over = (a, d) => Math.max(0, Math.min(low, d) - Math.max(top, a));
-    return (this.wet[c * LAYERS + layer] + over(b - s, b) * this.p.poresLoose + over(Math.max(b, this.z[c] - this.head[c]), DEPTH) * this.p.poresRock) / (low - top);
+    const top = EDGES[layer], low = EDGES[layer + 1], b = this.H[c], s = this.U[c] / this.pu[c], over = (a, d) => Math.max(0, Math.min(low, d) - Math.max(top, a));
+    return (this.wet[c * LAYERS + layer] + over(b - s, b) * this.pu[c] + over(Math.max(b, this.z[c] - this.head[c]), DEPTH) * this.p.poresRock) / (low - top);
   }
 
   /** Water taken up by every fine cell since the last call, m. */
