@@ -216,7 +216,8 @@ export class GroundSim {
       }
     }
     this.level = Float64Array.from(this.springs, (s) => this.volumeAt(s.cell, s.depth));
-    this.levelU = Float64Array.from(this.springs, (s) => this.pu[s.cell] * Math.max(0, this.H[s.cell] - s.depth));
+    // A mapped spring marks a place where the upper storey comes to light. A drawn ditch or intake only reaches its depth.
+    this.levelU = Float64Array.from(this.springs, (s) => (s.kind ? this.pu[s.cell] * Math.max(0, this.H[s.cell] - s.depth) : 0));
     this.base = Float64Array.from(this.z, (v) => v - DEPTH);
   }
 
