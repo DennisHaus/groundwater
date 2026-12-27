@@ -286,7 +286,7 @@ export class View {
       for (let k = 0; k < n; k++) {
         const a = p[Math.max(0, k - 1)], b = p[Math.min(n - 1, k + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t = k / Math.max(1, n - 1), half = width * 0.5 * (1 - 0.45 * t), u = (-(b[1] - a[1]) / l) * half, v = ((b[0] - a[0]) / l) * half; if (k) run += Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]);
         for (const s of [1, -1]) { const x = p[k][0] + s * u, y = p[k][1] + s * v; P.push(this.X(x), this.Y(this.surfaceAt(p[k][0], p[k][1])) + 0.13, this.Z(y)); C.push(...colour, 0.95 - 0.6 * t); }
-        const now = P.length / 3 - 2; if (before >= 0 && !(dotted && Math.floor(run / (5 * width)) % 2)) index.push(before, before + 1, now + 1, before, now + 1, now); before = now;
+        const now = P.length / 3 - 2; if (before >= 0 && !(dotted && Math.floor(run / (3 * width)) % 2)) index.push(before, before + 1, now + 1, before, now + 1, now); before = now;
       }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 4)); g.setIndex(index);

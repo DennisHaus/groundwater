@@ -37,18 +37,19 @@ export function division(count, dx) {
 
 /**
  * close: heights of the surface at half a metre, close(x, y) → m or NaN.
+ * bare: the same small cells without the works, to compare with.
  * Returns null when nothing is drawn, or more than a third of the model is.
  */
-export function buildNest(site, ops, close, coverOf) {
+export function buildNest(site, ops, close, coverOf, bare = false) {
   const { nx, ny, dx, inside } = site, cells = touchedCells(site, ops); if (!cells.length || cells.length > 1500) return null;
   const { q, r, g, h } = division(cells.length, dx), m = cells.length * q * q, F = site.flow ?? site.fine;
   const base = (x, y) => { const v = close?.(x, y); if (v === v && v !== undefined) return v; const u = Math.min(F.nx - 1.001, Math.max(0, x / F.dx - 0.5)), w = Math.min(F.ny - 1.001, Math.max(0, y / F.dx - 0.5)), i = u | 0, j = w | 0, a = u - i, b = w - j, c = i + j * F.nx; return (F.z[c] * (1 - a) + F.z[c + 1] * a) * (1 - b) + (F.z[c + F.nx] * (1 - a) + F.z[c + F.nx + 1] * a) * b; };
   let i0 = nx, j0 = ny, i1 = 0, j1 = 0; for (const c of cells) { i0 = Math.min(i0, c % nx); i1 = Math.max(i1, c % nx); j0 = Math.min(j0, (c / nx) | 0); j1 = Math.max(j1, (c / nx) | 0); }
   const per = q * r, x0 = i0 * per, y0 = j0 * per, fx = (i1 - i0 + 1) * per, fy = (j1 - j0 + 1) * per; if (fx * fy > 6e6) return null; // works far apart: too much empty ground between them
   const f32 = (v = 0) => new Float32Array(m).fill(v), N = { cells: Int32Array.from(cells), q, r, g, h, parent: new Int32Array(m), sx: new Int32Array(m), sy: new Int32Array(m), z: new Float64Array(m), cover: new Uint8Array(m), thickness: f32(), kLoose: f32(), kRock: f32(), sun: f32(1), open: f32(), design: { infiltrate: f32(1), root: f32(1), barrier: f32(), kc: f32(1), irrigate: f32() }, fine: { nx: fx, ny: fy, x0, y0, h, z: new Float32Array(fx * fy), sub: new Int32Array(fx * fy).fill(-1) } };
-  const S = shapes(ops.filter((o) => o.points), base, h), open = site.open ?? openness(site.z, nx, ny, dx, inside), covers = coverOf(cells), Z = N.fine.z, near = (a, x, y) => { let s = 0, w = 0; const u = x / dx - 0.5, v = y / dx - 0.5, i = Math.floor(u), j = Math.floor(v); for (let e = 0; e < 2; e++) for (let d = 0; d < 2; d++) { const X = i + d, Y = j + e, c = X + Y * nx; if (X < 0 || Y < 0 || X >= nx || Y >= ny || !inside[c]) continue; const k = (d ? u - i : 1 - u + i) * (e ? v - j : 1 - v + j); s += k * a[c]; w += k; } return w ? s / w : 0; };
+  const S = shapes(bare ? [] : ops.filter((o) => o.points), base, h), open = site.open ?? openness(site.z, nx, ny, dx, inside), covers = coverOf(cells), Z = N.fine.z, near = (a, x, y) => { let s = 0, w = 0; const u = x / dx - 0.5, v = y / dx - 0.5, i = Math.floor(u), j = Math.floor(v); for (let e = 0; e < 2; e++) for (let d = 0; d < 2; d++) { const X = i + d, Y = j + e, c = X + Y * nx; if (X < 0 || Y < 0 || X >= nx || Y >= ny || !inside[c]) continue; const k = (d ? u - i : 1 - u + i) * (e ? v - j : 1 - v + j); s += k * a[c]; w += k; } return w ? s / w : 0; };
   // Loaded surfaces replace the ground they cover.
-  const loaded = ops.filter((o) => o.type === 'mesh').map((o) => { const t = Float64Array.from(o.triangles, (v, k) => (k % 3 === 0 ? v - x0 * h : k % 3 === 1 ? v - y0 * h : v)); return meshHeights(t, { nx: fx, ny: fy, dx: h }); });
+  const loaded = (bare ? [] : ops).filter((o) => o.type === 'mesh').map((o) => { const t = Float64Array.from(o.triangles, (v, k) => (k % 3 === 0 ? v - x0 * h : k % 3 === 1 ? v - y0 * h : v)); return meshHeights(t, { nx: fx, ny: fy, dx: h }); });
   let s = 0;
   cells.forEach((c, k) => {
     const ci = c % nx, cj = (c / nx) | 0;

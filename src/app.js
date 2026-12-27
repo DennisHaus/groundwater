@@ -10,7 +10,7 @@ import { EDGES, LAYERS, DEPTH, COVERS } from './sim.js';
 import { loadSite, refineSite, closeUp, boxOf, goodCell, GEO_COLOUR } from './geo.js';
 import { loadWeather, yearTable, future, averaged, projected, trends, CLIMATES, dayNumber, isoOf, hydroYear } from './weather.js';
 import { makeHill, makeWeather } from './hill.js';
-import { WORKS, RULES, applyWorks, designedFlow, contours, traits, ruleCells, latency, suitability, supply } from './design.js';
+import { WORKS, RULES, applyWorks, sameGrid, designedFlow, contours, traits, ruleCells, latency, suitability, supply } from './design.js';
 import { meanMap, summary, ascGrid } from './compare.js';
 import { MAPS, HOW, firstWater } from './maps.js';
 import { touchedCells } from './nest.js';
@@ -46,7 +46,8 @@ const state = {
   sectionHigh: 196, chartHigh: 122
 };
 let site = null, weather = null, run = null;  // run: weather the models use now
-let runs = { now: null, plan: null };         // calculated versions
+let runs = { now: null, plan: null, base: null }; // calculated versions; base: the land as it is on the small cells of the design
+const control = () => (runs.base?.frames.length && (runs.base.ready || runs.base.frames.at(-1).day >= (shownFrame()?.day ?? Infinity)) ? runs.base : runs.now);
 let ops = [], variants = [], parent = null, request = null;
 let frame = 0, playing = false;
 let variantKey = '';
@@ -400,7 +401,7 @@ async function closer(s, key) {
 
 function opened(fresh, old = null) {
   resetZoom('section'); resetZoom('chart');
-  chosen = null; masks = null; maps = {}; why = null; frame = 0; overlayKey = ''; geo = null; goal = null; runs = { now: null, plan: null };
+  chosen = null; masks = null; maps = {}; why = null; frame = 0; overlayKey = ''; geo = null; goal = null; runs = { now: null, plan: null, base: null };
   variants = []; // figures of another area or cell size cannot be compared
   if (fresh) { observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
   if (state.pick === 'one' || (state.pick === 'group' && state.place !== 'feldis')) state.pick = 'captured';
@@ -435,7 +436,7 @@ function back() { if (!parent) return; const p = parent; parent = p.back; load(p
 const params = () => ({ infiltration: state.infiltration, bypass: state.bypass / 100, fieldWater: state.fieldWater / 100, loose: state.loose, poresLoose: state.poresLoose / 100, rock: state.rock, poresRock: state.poresRock / 100, decay: state.decay, leak: state.leak / 100, weathered: state.weathered, degreeDay: state.degreeDay / 1000 });
 const climate = () => (state.climate === 'now' ? null : { warming: state.warming, summerWarming: state.summerWarming, summer: state.summer, winter: state.winter });
 
-function stopRuns() { for (const k of ['now', 'plan']) runs[k]?.worker?.terminate(); for (const w of why?.workers ?? []) w.terminate(); if (why?.workers?.length) { why = null; $('whyButton').disabled = false; } }
+function stopRuns() { for (const k of ['now', 'plan', 'base']) runs[k]?.worker?.terminate(); for (const w of why?.workers ?? []) w.terminate(); if (why?.workers?.length) { why = null; $('whyButton').disabled = false; } }
 
 function calculate(both = true) {
   if (!site || !weather) return;
@@ -445,7 +446,7 @@ function calculate(both = true) {
   why?.workers?.forEach((w) => w.terminate()); why = null; $('whyButton').disabled = false; $('whyNote').replaceChildren();
   const at = shownFrame()?.day; if (at !== undefined) goal = at;
   if (both) begin('now', site);
-  if (ops.length) plan(); else { planned++; runs.plan?.worker?.terminate(); runs.plan = null; if (state.version === 'plan') { state.version = 'now'; rebuildGeo(); } }
+  if (ops.length) plan(); else { planned++; runs.plan?.worker?.terminate(); runs.base?.worker?.terminate(); runs.plan = runs.base = null; if (state.version === 'plan') { state.version = 'now'; rebuildGeo(); } }
   syncAll();
 }
 
@@ -457,7 +458,8 @@ async function plan() {
   // It starts from the state of the land as it is on that day.
   while (mine === planned && id === ticket && ops.length && runs.now?.worker && !runs.now.state) await new Promise((r) => setTimeout(r, 200));
   if (mine !== planned || id !== ticket || !ops.length) return;
-  begin('plan', applyWorks(S, ops, nearby.close)); if (state.version === 'plan') { rebuildGeo(); syncAll(); } else notes();
+  const bare = sameGrid(S, ops, nearby.close); runs.base?.worker?.terminate(); runs.base = null;
+  begin('plan', applyWorks(S, ops, nearby.close)); if (bare) begin('base', bare); if (state.version === 'plan') { rebuildGeo(); syncAll(); } else notes();
 }
 const firstDay = () => Math.max(weather.from + 366, dayNumber(`${state.start}-01-01`));
 const slim = (s) => ({ nx: s.nx, ny: s.ny, dx: s.dx, z: s.z, inside: s.inside, cover: s.cover, thickness: s.thickness, kLoose: s.kLoose, kRock: s.kRock, sun: s.sun, springs: s.springs, design: s.design, nest: s.nest });
@@ -475,7 +477,7 @@ function begin(name, s) {
   r.worker.onmessage = ({ data }) => {
     if (id !== ticket || runs[name] !== r) return;
     if (data.type === 'error') { setStatus('ERROR · ' + data.message); return; }
-    if (data.type === 'end') { r.ready = true; r.done = 1; r.fine = data.fine; r.worker.terminate(); r.worker = null; maps = {}; if (!runs.now?.worker && !runs.plan?.worker) finished(); redraw(); return; }
+    if (data.type === 'end') { r.ready = true; r.done = 1; r.fine = data.fine; r.worker.terminate(); r.worker = null; maps = {}; if (!runs.now?.worker && !runs.plan?.worker && !runs.base?.worker) finished(); redraw(); return; }
     if (data.type === 'state') { r.state = data.state; return; }
     r.done = data.done;
     if (data.type === 'frame') {
@@ -487,9 +489,9 @@ function begin(name, s) {
       if (r === shownRun()) { const t = $('timeline'); t.max = Math.max(0, r.frames.length - 1); t.disabled = r.frames.length < 2; t.value = frame; }
       if (performance.now() - drawn > 400) { drawn = performance.now(); redraw(); }
     }
-    const done = Math.min(...['now', 'plan'].filter((k) => runs[k]).map((k) => runs[k].done)); setStatus(`CALCULATING ${Math.round(100 * done)} %`); $('progress').style.width = 100 * done + '%'; $('progress').classList.remove('hidden');
+    const done = Math.min(...['now', 'plan', 'base'].filter((k) => runs[k]).map((k) => runs[k].done)); setStatus(`CALCULATING ${Math.round(100 * done)} %`); $('progress').style.width = 100 * done + '%'; $('progress').classList.remove('hidden');
   };
-  r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every, share: name === 'now', state: name === 'plan' ? runs.now?.state ?? null : null }); // a design is built on the first shown day
+  r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every, share: name === 'now', state: name !== 'now' ? runs.now?.state ?? null : null }); // a design is built on the first shown day
 }
 let drawn = 0;
 let goal = null; // date to return to
@@ -519,7 +521,7 @@ function explain() {
       mine.result[k] = { from, flows: all };
       if (Object.keys(mine.result).length === 3) { mine.done = true; $('whyButton').disabled = false; redraw(); }
     };
-    wk.postMessage({ site: slim(site), params: params(), w, from, spin: Math.max(2, (from - firstDay()) / 365.25 + state.spin), every: 30, frames: false });
+    wk.postMessage({ site: slim(site), params: params(), w, from, spin: Math.max(2, (from - firstDay()) / 365.25 + state.spin), every: 30, frames: false, ...(base.state ? { state: base.state, since: firstDay() } : {}) });
   }
 }
 
@@ -621,8 +623,8 @@ function sides() {
   const half = { 0: 0, 1: 183, 10: 1826, 30: 5479 }[state.window], span = (day, r) => { if (!half) return [day, day]; let a = day - half, b = day + half; const end = r.from + r.n - 1; if (b > end) { a -= b - end; b = end; } if (a < r.from) { b = Math.min(end, b + r.from - a); a = r.from; } return [a, b]; };
   // «Today» is the end of the measured record: the last state, year or ten years.
   const today = half ? [Math.max(runs.now.from, run.measured - 2 * half), run.measured] : [run.measured, run.measured];
-  const A = K === 'time' ? runs.now : runs.plan;
-  return { A, a: span(f.day, A), B: runs.now, b: K === 'design' ? span(f.day, runs.now) : today };
+  const A = K === 'time' ? runs.now : runs.plan, B = K === 'time' ? runs.now : control(); if (B === runs.now && K !== 'time' && runs.base) return null;
+  return { A, a: span(f.day, A), B, b: K === 'design' ? span(f.day, B) : today };
 }
 /** Values of a map over a stretch of time, for the large cells and behind them the small ones below works. */
 function values(r, G, a, b) {
@@ -1013,7 +1015,7 @@ function drawChart() {
     if (K === 'deficit') for (let d = v.n - 1; d >= 0; d--) a[d] = meanOf(a, d - 29, d);
     v.colKey = key; v.col = a; return a;
   };
-  const A = data(r), P = data(runs.plan); let hi = 0, lo = K === 'groundwater' ? Infinity : 0;
+  const like = runs.base?.n >= r.n ? runs.base : r, A = data(like), P = data(runs.plan); let hi = 0, lo = K === 'groundwater' ? Infinity : 0;
   for (const a of [A, P]) if (a) for (let i = Math.max(0, Math.floor(d0)); i < Math.min(a.length, d0 + span + 1); i++) { if (a[i] > hi) hi = a[i]; if (K === 'groundwater' && a[i] < lo) lo = a[i]; }
   if (K === 'springs' && state.demand) hi = Math.max(hi, state.demand * 1.1);
   if (!(hi > lo)) hi = lo + 1;
@@ -1042,7 +1044,7 @@ function drawChart() {
   if (long) {
     // Single years faint, means of ten years strong.
     g.globalAlpha = 0.38; line(A, r.from, css(NOW), 1); line(P, r.from, css(PLAN), 1); g.globalAlpha = 1;
-    line(running(r, A), r.from, css(NOW), 2.4); if (P) line(running(runs.plan, P), r.from, css(PLAN), 2.4);
+    line(running(like, A), r.from, css(NOW), 2.4); if (P) line(running(runs.plan, P), r.from, css(PLAN), 2.4);
   } else { line(A, r.from, css(NOW), 1.7); line(P, r.from, css(PLAN), 1.5); }
   if (K === 'springs') {
     if (state.demand) { g.setLineDash([2, 4]); g.strokeStyle = strong; g.lineWidth = 1; g.beginPath(); g.moveTo(L0, Y(state.demand)); g.lineTo(R0, Y(state.demand)); g.stroke(); g.setLineDash([]); const s = supply(A, state.demand, state.tank).short; g.fillStyle = css(COLOURS.dry); for (let d = 0; d < s.length; d++) if (s[d] && d >= d0 && d <= d0 + span) g.fillRect(X(r.from + d), B0 - 3, Math.max(1.2, (R0 - L0) / span), 3); }
@@ -1106,7 +1108,7 @@ function answer() {
   const l = picked(site), ns = site.springs.length, end = (k) => { const v = why.result[k], n = v.flows.length / ns; let s = 0; for (let d = n - 30; d < n; d++) for (const i of l) s += v.flows[d * ns + i]; return s / 30; };
   const i1 = why.date - runs.now.from, is = meanOf(yieldOf(runs.now), i1 - 29, i1), rain = end('rain'), warm = end('warmth'), both = end('both'), lost = both - is;
   const box = el('div', { className: 'answer' }), b = (t) => el('b', { textContent: t });
-  box.append(b(`${perDay(is)}`), ` on ${dateText(why.date)}. With average rain and snow since ${dateText(why.from)} it would be `, b(perDay(rain)), ', with average temperature only ', b(perDay(warm)), ', with both ', b(perDay(both)), '. ');
+  box.append(b(`${perDay(is)}`), ` in the thirty days up to ${dateText(why.date)}. With average rain and snow since ${dateText(why.from)} it would be `, b(perDay(rain)), ', with average temperature only ', b(perDay(warm)), ', with both ', b(perDay(both)), '. ');
   box.append(lost < 0.1 * both ? 'The weather explains no shortage here. Look at other dates, at the intakes or at the demand.' : `In the model the missing rain and snow explain ${Math.round((100 * Math.max(0, Math.min(1, (rain - is) / lost))))} % of the loss of ${perDay(lost)}. Intakes, pipes and demand are not included.`);
   $('whyNote').replaceChildren(box);
 }
@@ -1117,7 +1119,7 @@ function compareNote() {
   if (!state.diff) { $('compareNote').textContent = 'Choose what to compare, or press DIFFERENCE above the model.'; return; }
   const D = difference(), M = MAPS[state.ground]; if (state.ground === 'geology') { $('compareNote').textContent = 'The geology is the same in every version and at every date.'; return; }
   if (state.ground === 'cover' && D) { $('compareNote').textContent = `Land cover changed on ${Math.round(1000 * D.up) / 10} % of the area.`; return; }
-  if (!D) { $('compareNote').textContent = 'Draw a design first, or compare the shown date with today.'; return; }
+  if (!D) { $('compareNote').textContent = ops.length ? 'Design and land as it is are being calculated on the same fine grid. The map follows.' : 'Draw a design first, or compare the shown date with today.'; return; }
   const [x, y] = M.wet < 0 ? ['more', 'less'] : ['higher', 'lower'], S = D.S;
   $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (state.compare !== 'design' && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a year under 2.2 and move the timeline.' : '');
 }
@@ -1203,7 +1205,7 @@ function notes() {
   $('undoButton').disabled = $('clearButton').disabled = !ops.length; $('variantButton').disabled = !runs.now?.ready || (ops.length && !runs.plan?.ready);
   $('suitButton').classList.toggle('active', state.ground === 'suit');
   const slides = ops.filter((w) => w.points && ['basin', 'swales', 'pond', 'terraces'].includes(w.type) && w.points.some(([x, y2]) => site.slide?.[Math.floor(x / site.dx) + Math.floor(y2 / site.dx) * site.nx]));
-  $('designNote').textContent = slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist.' : ops.length ? (runs.plan?.site.nest ? `Calculated on a terrain with a point every ${fmt(runs.plan.site.nest.h)} m${nearby.close ? ' (swissALTI3D 0.5 m)' : ''}, soil and groundwater below it in cells of ${fmt(runs.plan.site.nest.g)} m. ` : ops.some((w) => w.type !== 'rule') && runs.plan ? 'The works cover too much land for the fine grid and are added to the large cells. ' : '') + 'Compare in the chart, or press DIFFERENCE above the model.' : '';
+  $('designNote').textContent = (slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist. ' : '') + (ops.length ? (runs.plan?.site.nest ? `Calculated on a terrain with a point every ${fmt(runs.plan.site.nest.h)} m${nearby.close ? ' (swissALTI3D 0.5 m)' : ''}, soil and groundwater below it in cells of ${fmt(runs.plan.site.nest.g)} m. ` : ops.some((w) => w.type !== 'rule') && runs.plan ? 'The works cover too much land for the fine grid and are added to the large cells. ' : '') + 'Compare in the chart, or press DIFFERENCE above the model.' : '');
   const [E, N] = shift(); $('coordNote').textContent = state.coords === 'local' || s.invented ? 'Metres from the south-west corner, Z up.' : `E and N in the Swiss grid${state.coords === 'shifted' ? `, minus ${E} / ${N}` : ''}. Heights in m.ü.M.`;
   fields.pick.select.options[1].hidden = state.place !== 'feldis' && !groupSprings().length;
   const clear = state.filmBack === 'transparent'; show('alpha', clear); show('ink', clear); show('imageInk', state.imageBack === 'transparent');
@@ -1386,7 +1388,7 @@ function setPlaying(on) {
   if (film) { film.stop = true; return; }
   const r = shownRun(); if (on && r && frame >= r.frames.length - 1) frame = 0;
   playing = on; $('playButton').textContent = on ? 'PAUSE' : 'PLAY'; $('playButton').classList.toggle('active', on);
-  if (!runs.now?.worker && !runs.plan?.worker) setStatus(on ? 'RUNNING' : 'READY');
+  if (!runs.now?.worker && !runs.plan?.worker && !runs.base?.worker) setStatus(on ? 'RUNNING' : 'READY');
 }
 /** Names of places over the model. */
 function labels() {

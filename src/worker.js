@@ -8,11 +8,11 @@ onmessage = ({ data }) => {
   try { run(data); } catch (e) { postMessage({ type: 'error', message: e.message }); }
 };
 
-function run({ site, params, w, from, spin, every, frames = true, state = null, share = false }) {
+function run({ site, params, w, from, spin, every, frames = true, state = null, share = false, since = null }) {
   const s = new GroundSim(site, params);
   if (state) { s.load(state); spin = 0; } else s.start();
   const n = s.n, ns = site.springs.length, coarse = s.coarse, N = site.nest;
-  const first = from - Math.round(spin * 365.25), total = w.to - first + 1, before = [];
+  const first = since ?? from - Math.round(spin * 365.25), total = w.to - first + 1, before = [];
   let days = [], flows = [], runSum = new Float32Array(n), fresh = new Float32Array(n), taken = new Float32Array(n), lost = new Float32Array(n), count = 0, told = performance.now(), whole = null, meanZ = 0;
   for (const c of s.order) meanZ += s.z[c] * s.w[c];
   for (let d = first; d <= w.to; d++) {

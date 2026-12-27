@@ -141,6 +141,14 @@ export function applyWorks(site, ops, close = null) {
   return s;
 }
 
+/** The land as it is, on the same small cells as a design. Only then their difference comes from the design alone. */
+export function sameGrid(site, ops, close = null) {
+  const s = { ...site, springs: site.springs.map((q) => ({ ...q })) }, N = s.nest = buildNest(site, ops, close, (cells) => cells.map((c) => site.cover[c]), true); if (!N) return null;
+  const at = new Map(), X = s.nx * N.q; for (let q = 0; q < N.z.length; q++) at.set(N.sx[q] + N.sy[q] * X, q);
+  for (const p of s.springs) { const q = at.get(Math.floor((p.e - s.E) / N.g) + Math.floor((p.n - s.N) / N.g) * X); if (q !== undefined) p.cell = s.nx * s.ny + q; }
+  return s;
+}
+
 /** Below drawn works the cells are divided; soil, springs, ditches and walls move onto the small cells. */
 function refine(s, site, ops, close) {
   const N = s.nest = buildNest(site, ops, close, (cells) => cells.map((c) => s.cover[c])); if (!N) return;
