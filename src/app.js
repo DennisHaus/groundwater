@@ -57,7 +57,7 @@ let masks = null, maps = {}, observed = [], why = null, sec = { x: 0, y: 0, half
 let town = { site: null, xyz: null, names: [] };  // buildings and names around
 const zoom = { section: [0, 1], chart: [0, 1] };     // shown part of the section and of the time
 
-const view = new View($('viewer'));
+let view; try { view = new View($('viewer')); } catch (e) { $('loadTitle').textContent = 'NO 3D IN THIS BROWSER'; $('loadList').textContent = 'The model needs WebGL. Switch on hardware acceleration in the settings of your browser, or use a current Chrome, Edge, Firefox or Safari.'; throw e; }
 
 // ---------------------------------------------------------------- controls
 
