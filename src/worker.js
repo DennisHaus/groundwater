@@ -8,9 +8,9 @@ onmessage = ({ data }) => {
   try { run(data); } catch (e) { postMessage({ type: 'error', message: e.message }); }
 };
 
-function run({ site, params, w, from, spin, every, frames = true }) {
+function run({ site, params, w, from, spin, every, frames = true, state = null, share = false }) {
   const s = new GroundSim(site, params);
-  s.start();
+  if (state) { s.load(state); spin = 0; } else s.start();
   const n = s.n, ns = site.springs.length, coarse = s.coarse, N = site.nest;
   const first = from - Math.round(spin * 365.25), total = w.to - first + 1, before = [];
   let days = [], flows = [], runSum = new Float32Array(n), fresh = new Float32Array(n), taken = new Float32Array(n), lost = new Float32Array(n), count = 0, told = performance.now(), whole = null, meanZ = 0;
@@ -19,7 +19,7 @@ function run({ site, params, w, from, spin, every, frames = true }) {
     // Before the record begins, its first years are used again.
     let i = d; while (i < w.from) i += 1461 * 4;
     const k = i - w.from;
-    if (d === from) s.uptake(); if (N && d === w.to - 364 && d > from) whole = s.uptake();
+    if (d === from) { s.uptake(); if (share) postMessage({ type: 'state', state: s.save() }); } if (N && d === w.to - 364 && d > from) whole = s.uptake();
     const r = s.step({ p: w.p[k], t: w.t[k], zp: w.zp, zt: w.zt, day: yearDay(d) }, w.gradient);
     if (d < from) { if (performance.now() - told > 200) { told = performance.now(); postMessage({ type: 'progress', done: (d - first) / total }); } continue; }
     r.t = w.t[k] + w.gradient.temp * (meanZ - w.zt);

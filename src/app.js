@@ -454,6 +454,8 @@ let planned = 0; const nearby = { site: null, known: null, close: null };
 async function plan() {
   const mine = ++planned, S = site, id = ticket; if (nearby.site !== S) Object.assign(nearby, { site: S, known: new Map(), close: null });
   if (!S.invented) try { nearby.close = await closeUp(S, touchedCells(S, ops), nearby.known, (f) => { if (mine === planned) setStatus(`READING TERRAIN AT 0.5 m · ${Math.round(100 * f)} %`); }); } catch (e) { console.warn('close terrain', e); }
+  // It starts from the state of the land as it is on that day.
+  while (mine === planned && id === ticket && ops.length && runs.now?.worker && !runs.now.state) await new Promise((r) => setTimeout(r, 200));
   if (mine !== planned || id !== ticket || !ops.length) return;
   begin('plan', applyWorks(S, ops, nearby.close)); if (state.version === 'plan') { rebuildGeo(); syncAll(); } else notes();
 }
@@ -474,6 +476,7 @@ function begin(name, s) {
     if (id !== ticket || runs[name] !== r) return;
     if (data.type === 'error') { setStatus('ERROR · ' + data.message); return; }
     if (data.type === 'end') { r.ready = true; r.done = 1; r.fine = data.fine; r.worker.terminate(); r.worker = null; maps = {}; if (!runs.now?.worker && !runs.plan?.worker) finished(); redraw(); return; }
+    if (data.type === 'state') { r.state = data.state; return; }
     r.done = data.done;
     if (data.type === 'frame') {
       const f = data.frame;
@@ -486,7 +489,7 @@ function begin(name, s) {
     }
     const done = Math.min(...['now', 'plan'].filter((k) => runs[k]).map((k) => runs[k].done)); setStatus(`CALCULATING ${Math.round(100 * done)} %`); $('progress').style.width = 100 * done + '%'; $('progress').classList.remove('hidden');
   };
-  r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every });
+  r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every, share: name === 'now', state: name === 'plan' ? runs.now?.state ?? null : null }); // a design is built on the first shown day
 }
 let drawn = 0;
 let goal = null; // date to return to

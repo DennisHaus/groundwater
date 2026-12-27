@@ -278,6 +278,14 @@ export class GroundSim {
     this.table();
   }
 
+  /** State of the large cells, to start a design from the land as it is. */
+  save() { const o = { L: this.coarse }; for (const k of ['snow', 'soil', 'pond', 'U', 'V']) o[k] = this[k].slice(0, this.coarse); o.wet = this.wet.slice(0, this.coarse * LAYERS); return o; }
+  load(o) {
+    const L = LAYERS, from = (c) => (c < this.coarse ? c : this.nest.parent[c - this.coarse]);
+    for (const c of this.order) { const q = from(c); this.snow[c] = o.snow[q]; this.soil[c] = Math.min(o.soil[q], this.full[c]); this.pond[c] = c < this.coarse ? o.pond[q] : 0; this.U[c] = Math.min(o.U[q], this.cap[c]); this.V[c] = Math.min(o.V[q], this.cumV[c * (L + 1) + L]); for (let l = 0; l < L; l++) this.wet[c * L + l] = o.wet[q * L + l]; }
+    this.table();
+  }
+
   /** Depth of the first groundwater below a place, m. */
   first(c) { return this.U[c] > 0.005 ? Math.max(0, this.z[c] - this.hang[c]) : this.z[c] - this.head[c]; }
 

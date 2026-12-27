@@ -43,7 +43,7 @@ Conductivity and pore space per rock type are textbook values (`src/geo.js`), no
 
 ## Check: Feldis, autumn 2026
 
-Captured springs above the village: @SEP1@ m³/day on 1 September, @SEP30@ on 30 September 2026. Reported for the Feldis supply: 114, then 80 m³/day. The loss into the deep rock was chosen to come close to these two values. The springs of the geological map are not necessarily the same intakes.
+Captured springs above the village: 117 m³/day on 1 September, 97 on 30 September 2026. Reported for the Feldis supply: 114, then 80 m³/day. The loss into the deep rock was chosen to come close to these two values. The springs of the geological map are not necessarily the same intakes.
 
 ## Data
 
