@@ -886,3 +886,7 @@ body { --warn: #d99a73; } body.paper { --warn: #96471c; }
 #tip { position: fixed; z-index: 40; left: 0; top: 0; width: max-content; max-width: 250px; padding: 9px 11px; border: 1px solid var(--border-light); background: var(--surface-3); color: var(--text); font-size: 10.5px; line-height: 1.5; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.12s; }
 #tip.on { opacity: 1; visibility: visible; }
 @media (prefers-reduced-motion: reduce) { #loading, #tip, #loadBar, #progress { animation: none; transition: none; } }
+
+/* Nothing but the card and the land while a place is being read */
+.bare #hint, .bare #clock, .bare #modes, .bare #legends, .bare #sectionPanel, .bare #chartPanel { opacity: 0; pointer-events: none; }
+#hint, #clock, #modes, #legends, #sectionPanel, #chartPanel { transition: opacity 0.5s ease; }

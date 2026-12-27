@@ -2,7 +2,7 @@
    because the Draco decoder is a classic script. */
 importScripts('../vendor/draco_wasm_wrapper.js');
 const ROOT = 'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json';
-const draco = DracoDecoderModule({ locateFile: (f) => '../vendor/' + f });
+const draco = DracoDecoderModule({ locateFile: () => '../vendor/draco_decoder.wasm' });
 
 /** Earth-centred metres → LV95 and height above the ellipsoid. */
 function toLV95(x, y, z) {

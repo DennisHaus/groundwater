@@ -361,7 +361,7 @@ function loading(req, part = {}) {
 /** The bare terrain, while everything else is still on its way. */
 let early = false;
 function preview(g) {
-  early = true; town.load?.stop(); town = { site: null, xyz: null, names: [] }; geo = null; chosen = masks = null; asking = null; overlayKey = ''; view.exaggeration = state.exaggeration; view.build({ ...g, springs: [], drops: 6000 }); view.buildContours(g.valid); view.skirt.visible = view.table.visible = false; labels(true); fit(); rise();
+  early = true; document.body.classList.add('bare'); town.load?.stop(); town = { site: null, xyz: null, names: [] }; geo = null; chosen = masks = null; asking = null; overlayKey = ''; view.exaggeration = state.exaggeration; view.build({ ...g, springs: [], drops: 6000 }); view.buildContours(g.valid); view.skirt.visible = view.table.visible = false; labels(true); fit(); rise();
 }
 /** The land grows out of the paper once. */
 let risen = 0;
@@ -748,7 +748,7 @@ function paint() {
   const lined = state.secLine && !film; view.sectionLine.visible = lined; if (lined) view.drape(view.sectionLine, sectionLine());
   const [P, Q] = sectionLine(), handle = (p) => ({ x: p[0], y: p[1], size: 15, kind: SYMBOL.handle, colour: COLOURS.ink });
   view.setSymbols(view.marks, [...(lined && !tool ? [handle(P), { ...handle([(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]), size: 20 }, handle(Q)] : []), ...(chosen?.kind === 'point' && !film ? [{ x: chosen.x, y: chosen.y, size: 22, kind: SYMBOL.mark, colour: COLOURS.dry }] : [])]);
-  labels(); compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
+  document.body.classList.remove('bare'); labels(); compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
 }
 
 // Drops that show the ways of the water. Their number and speed are for the eye only.
