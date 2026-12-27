@@ -40,11 +40,9 @@
         <p class="description">
           Rain, snow, runoff and seepage on a real hillside, and the springs
           they feed. With terrain, geology and weather data of Switzerland, day
-          by day through wet and dry years. For design and research.<br><br>
-          developed at Professur Voser, Institute for Landscape and Urban
-          Studies, ETH Zurich, 2026
+          by day through wet and dry years. For design and research.
         </p>
-        <button id="openDescription" class="toolbar-button" type="button">READ ME</button>
+        <div class="heads"><button id="openDescription" class="toolbar-button" type="button">READ ME</button><button id="openAbout" class="toolbar-button" type="button">ABOUT</button></div>
       </header>
 
       <section class="controls">
@@ -182,6 +180,10 @@
       </div>
       <div class="description-dialog-body">
         <section>
+          <h3>Film</h3>
+          <video id="tour" controls preload="none" poster="media/tour.jpg" src="media/tour.mp4"><track kind="captions" srclang="en" label="English" src="media/tour.vtt"></video>
+        </section>
+        <section>
           <h3>Overview</h3>
           <p>Groundwater follows rain and snow through a hillside: runoff on the
           surface, seepage through soil and rock, the water table and the springs
@@ -227,19 +229,20 @@
         </section>
         <section>
           <h3>Difference maps</h3>
-          <p>DIFFERENCE above the model compares the design with the land as it is at the same date,
-          the shown date with today, or the design in the future with the land of today. The last
-          one shows whether a design makes up for the change of the climate. Water table, soil
-          moisture, drought stress, new groundwater, surface water and terrain height can be
-          compared, for one state or as a mean of one, ten or thirty years. Blue is wetter, red is drier; for
+          <p>DIFFERENCE above the model works for every map of 2.1. It compares the design with the
+          land as it is at the same date, the shown date with today, the design in the future with
+          the land of today, or the last twelve months with the mean of all years. Values can be
+          single states or means of one, ten or thirty years. Blue is wetter, red is drier; for
           terrain blue is filled, red is dug.</p>
+          <p>To see how warmer years change the springs: choose WATER THAT FEEDS THE SPRINGS,
+          calculate until 2050 or later, move to the last year and compare it with today.</p>
         </section>
         <section>
           <h3>Designing for droughts</h3>
           <ul>
             <li><strong>Upcoming droughts:</strong> repeat the last year, 2003, 2018 or 2022 for one to six years, also in a world 2 or 3 °C warmer. The warming is taken from Climate CH2025. That summers get drier and winters wetter follows the scenarios; the percentages are assumptions and can be changed.</li>
             <li><strong>Supply and storage:</strong> enter the demand of a village or farm and the size of a storage. The tool counts the days without enough water and says how large the storage would have to be.</li>
-            <li><strong>Time until it comes out:</strong> how long groundwater under a place needs to a spring or stream. Water held where this takes a year or more helps in the next drought; where it takes days it only helps now.</li>
+            <li><strong>Rough time until it comes out:</strong> nobody can know this without a tracer test. The map divides the length of the way by a speed from textbook values and can be wrong by a factor of ten. It is good for comparing places: water held where it stays long helps in the next drought, where it leaves within days it only helps now.</li>
             <li><strong>Where holding water helps:</strong> water passes by, the ground takes it up, there is room above the water table and the slope is moderate. A ranking within the model, not a site report.</li>
             <li><strong>Drought stress of plants:</strong> share of the water demand meadows and forests cannot meet.</li>
             <li><strong>Variants:</strong> lowest yield, days short, new groundwater, stress, peak runoff and irrigation, each against the land as it is.</li>
@@ -250,9 +253,10 @@
         <section>
           <h3>What the pictures show</h3>
           <ul>
-            <li><strong>Dry and wet in the section:</strong> the colour is the share of the pores that is filled: sand-coloured when dry, grey-green when moist, blue when full. The dark blue line is the water table; below it every pore is full. The dashed brown line is the base of the loose ground. Rock below it is hatched: even when it is full it holds only about 5 % water, loose ground 20 %.</li>
-            <li><strong>Why it is wet from a certain depth:</strong> water sinks until tighter rock slows it down, collects there and fills the pores from below. How deep the water table lies depends on how much rain arrives and how fast the water drains towards springs and streams. The model reaches 90 m below the surface; in the section this depth is stretched.</li>
-            <li><strong>Watersheds:</strong> each coloured surface is the ground whose water feeds one spring. On the surface they are drawn from the terrain with a point every 5 m on slopes and 24 m in valleys; in the ground they follow the slope of the calculated water table. 2.1 switches between the two and shows all watersheds of the area.</li>
+            <li><strong>First map, new groundwater against a normal year:</strong> water that reached the groundwater in the last twelve months, as a share of the mean. Red ground got less than usual. 2.1 has more maps; below the list stands how each one is calculated and from which source.</li>
+            <li><strong>Two storeys of water in the section:</strong> the colour is the amount of water, in litres per cubic metre of ground. Blue water above the dashed brown line and just below it hangs in the loose ground and the jointed top of the rock. It feeds most springs. The dashed blue line is the water table in the solid rock. Below steep slopes it lies tens of metres deep, because the rock drains sideways faster than rain fills it. Rock below that line is full, but holds only about 30 litres per cubic metre, so it stays pale.</li>
+            <li><strong>Depth:</strong> the model reaches 200 m below the surface; in the section the depth is stretched.</li>
+            <li><strong>Watersheds:</strong> each coloured surface is the ground whose water feeds one spring. On the surface they are drawn from the terrain with a point every 5 m on slopes and 24 m in valleys; in the ground they follow the slope of the water in the upper storey. 2.1 switches between the two and shows all watersheds of the area.</li>
             <li><strong>Fine lines:</strong> the way of the water, blue on the surface, plum in the ground.</li>
             <li><strong>Springs:</strong> blue drops flow, in a ring when captured, hollow red ones are dry. Their size follows the yield. Pale ones do not belong to the chosen springs.</li>
             <li><strong>Streams:</strong> their width follows the flow. White strokes are moving water on the surface, plum strokes in the ground. Their speed is not to scale; groundwater needs weeks to many years.</li>
@@ -273,9 +277,11 @@
             <li><strong>Weather:</strong> daily rain and temperature from the nearest long MeteoSwiss series, changed with height. Below about 1 °C precipitation falls as snow, which melts with a degree-day factor.</li>
             <li><strong>Evaporation:</strong> formula of Oudin from temperature and day of the year, changed with land cover, slope and aspect. Plants use less when the soil dries out.</li>
             <li><strong>Infiltration:</strong> limited by land cover, the free space in the soil and the ground below. The rest runs to the lower neighbour, where it can still seep away.</li>
-            <li><strong>Percolation:</strong> eleven layers. Moist ground conducts much better than dry ground, so rain after a drought first fills the pores and reaches the water table late.</li>
-            <li><strong>Groundwater:</strong> Darcy flow along the water table in loose deposits and in rock, whose conductivity falls with depth.</li>
-            <li><strong>Springs:</strong> flow while the water table stands above their outlet, assumed 3 m below ground for captured springs and 1 m for others.</li>
+            <li><strong>Percolation:</strong> twelve layers down to 200 m. Moist ground conducts much better than dry ground, so rain after a drought first fills the pores and reaches the water table late.</li>
+            <li><strong>Upper storey:</strong> loose ground and the jointed top 8 m of the rock. Water runs along its base towards hollows (Darcy). A small part sinks into the rock below.</li>
+            <li><strong>Lower storey:</strong> the rock down to 200 m. It is more open below steep slopes, and its conductivity falls with depth. Tunnels in the Central Alps show this decrease (Masset &amp; Loew 2010); models of an Alpine granite massif show thick unsaturated rock below ridges (Ofterdinger et al. 2014).</li>
+            <li><strong>Springs:</strong> a mapped spring is a place where the upper storey comes to light. It takes the water that arrives there.</li>
+            <li><strong>Below works:</strong> surface water follows a terrain with a point every 0.5 m, soil and groundwater are calculated in cells of 5 m. Large works get a coarser grid; 3.3 shows which.</li>
           </ul>
         </section>
         <section>
@@ -298,9 +304,10 @@
           model shows what follows: little recharge in winter and spring, springs
           falling from June, and a slow recovery, because autumn rain first has to
           fill the dry ground above the water table.</p>
-          <p>Without any fitting the model gives 103 m³ a day on 1 September and 89 on
-          30 September 2026 for the captured springs above the village, the lowest
-          September since 2015.</p>
+          <p>The model gives @SEP1@ m³ a day on 1 September and @SEP30@ on 30 September 2026 for the
+          captured springs above the village. One value, the loss into the deep rock, was chosen
+          so that the springs come close to the two reported yields. Two numbers are a weak test:
+          the course over the year still has to be checked with a longer series.</p>
           <p>The orange points in the chart are the yields the municipality reported
           for the Feldis supply in autumn 2026 (114, then 80 m³ a day). The group of
           captured springs above the village in the geological map is not
@@ -319,11 +326,16 @@
           <p>Terraces, swales, basins, ponds, ditches and fills are built into the terrain model with a
           mesh of about half a metre and cut into the section, where a bar names them. Very narrow
           forms on large areas are drawn a little wider than they are.</p>
-          <p>The water is still calculated in the larger cells: storage and seepage of a work are
-          added to the cells it covers, by share of area. Where the ground already takes up most
-          rain, works change storm runoff more than springs. The tool shows this as it is.</p>
+          <p>The water is calculated on the same shape. Below a work the terrain of
+          swissALTI3D is read at 0.5 m, the work is cut into it, and rain and runoff follow it
+          every day: they gather in hollows, spill over banks, run along ditches and seep away.
+          Soil and groundwater below are calculated in cells of 5 m. Above about 10 ha the grid
+          becomes coarser. The map WATER TAKEN UP BY THE GROUND shows the result. Strategies for
+          the whole area (3.2) stay on the large cells.</p>
+          <p>Where the ground already takes up most rain, works change storm runoff more than
+          springs. The tool shows this as it is.</p>
           <p>Terrain can also be shaped in Rhino: export it as 3DM in LV95 minus a
-          round number, change it, and load the surface with LOAD SHAPED TERRAIN.</p>
+          round number, change it, and load the surface with LOAD SHAPED TERRAIN. It is calculated on the same fine grid.</p>
         </section>
         <section>
           <h3>Check against measurements</h3>
@@ -336,7 +348,7 @@
         <section>
           <h3>Limits</h3>
           <ul>
-            <li>One water table per place. No separate storeys of groundwater, no karst, no single fissures.</li>
+            <li>Two storeys of groundwater, but no karst and no single fissures. The depth of the water in the rock is an estimate without boreholes.</li>
             <li>No flow in from outside the outline. Include the whole slope above the springs.</li>
             <li>Daily steps: short cloudbursts are spread over four hours in summer, ten in winter.</li>
             <li>Glaciers, pumping, hydropower intakes and pipes are missing. Irrigation water comes from outside the model.</li>
@@ -348,17 +360,58 @@
           <ul>
             <li>Evaporation: Oudin et al. 2005, <a href="https://doi.org/10.1016/j.jhydrol.2004.08.026">doi</a></li>
             <li>Drainage of hollows and flow directions: Barnes et al. 2014, <a href="https://doi.org/10.1016/j.cageo.2013.04.024">doi</a></li>
-            <li>Rock conductivity decreasing with depth: after TOPMODEL, Beven &amp; Kirkby 1979</li>
+            <li>Rock conductivity decreasing with depth: after TOPMODEL, Beven &amp; Kirkby 1979; tunnels in the Central Alps, Masset &amp; Loew 2010, <a href="https://doc.rero.ch/record/321258/files/10040_2009_Article_569.pdf">pdf</a></li>
+            <li>Unsaturated rock below Alpine ridges: Ofterdinger, Renard &amp; Loew 2014, Hydrological Processes, <a href="https://doi.org/10.1002/hyp.9568">doi</a></li>
             <li>swisstopo, MeteoSwiss, Federal Office for the Environment, Federal Statistical Office</li>
           </ul>
         </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="aboutDialog" class="description-dialog" aria-labelledby="aboutTitle">
+    <div class="description-dialog-inner">
+      <div class="description-dialog-header">
+        <h2 id="aboutTitle">Groundwater – About</h2>
+        <button id="closeAbout" class="description-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="description-dialog-body">
         <section>
-          <h3>Contact information</h3>
+          <p>A tool to see where rain goes on a Swiss hillside, why springs fall dry, and what a
+          design can change. Developed for teaching and research at the Chair of Landscape
+          Architecture, Professur Voser.</p>
+        </section>
+        <section>
+          <h3>Contact</h3>
           <p><strong>Professur Voser</strong><br>c/o Dennis Häusler<br>
           Institute for Landscape and Urban Studies<br>ETH Zürich, Switzerland<br>
-          haeusler@arch.ethz.ch</p>
-          <p>© ETH Zürich. Developed at Professur Voser, Institute for Landscape
-          and Urban Studies, ETH Zürich, 2026.</p>
+          <a href="mailto:haeusler@arch.ethz.ch">haeusler@arch.ethz.ch</a></p>
+        </section>
+        <section>
+          <h3>Credits</h3>
+          <p>Concept and development: Dennis Häusler, Professur Voser, ETH Zürich, 2026.
+          Programmed with Claude (Anthropic). The voice in the film is synthetic (Kokoro).</p>
+          <p>Code: <a href="https://github.com/DennisHaus/groundwater">github.com/DennisHaus/groundwater</a></p>
+        </section>
+        <section>
+          <h3>Data</h3>
+          <ul>
+            <li>swisstopo: swissALTI3D, height service, GeoCover, thickness of loose deposits, swissBUILDINGS3D, swissNAMES3D, national map</li>
+            <li>MeteoSwiss: daily rain and temperature</li>
+            <li>Federal Statistical Office: area statistics</li>
+            <li>Federal Office for the Environment: tracer tests</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Libraries</h3>
+          <p>three.js, geotiff.js, rhino3dm, acad-ts, mp4-muxer (MIT), Draco (Apache 2.0),
+          Geist Mono (SIL OFL 1.1).</p>
+        </section>
+        <section>
+          <h3>Please note</h3>
+          <p>The model is for understanding, teaching and design. It is not a hydrogeological
+          report. Do not use it to plan a water supply or to judge the stability of a slope.</p>
+          <p>© ETH Zürich, 2026.</p>
         </section>
       </div>
     </div>

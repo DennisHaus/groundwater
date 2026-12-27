@@ -226,6 +226,31 @@ export async function refineSite(site, status = () => {}) {
 }
 
 /**
+ * Terrain at half a metre for some cells of a model. Returns close(x, y) in model metres, NaN elsewhere.
+ * known: Map that keeps what was read.
+ */
+export async function closeUp(site, cells, known = new Map(), status = () => {}) {
+  const { nx, dx, E, N } = site, R = 0.5, want = cells.filter((c) => !known.has(c)), k = Math.round(dx / R), tiles = new Map();
+  if (want.length) {
+    const { fromUrl } = await import(GEOTIFF);
+    for (const c of want) { const e = E + (c % nx) * dx, n = N + Math.floor(c / nx) * dx; for (let a = Math.floor(e / 1000); a <= Math.floor((e + dx - 0.01) / 1000); a++) for (let b = Math.floor(n / 1000); b <= Math.floor((n + dx - 0.01) / 1000); b++) { const t = tiles.get(a + '-' + b) ?? tiles.set(a + '-' + b, []).get(a + '-' + b); t.push(c); } known.set(c, null); }
+    let done = 0;
+    for (const [key, list] of tiles) {
+      const [a, b] = key.split('-').map((v) => v * 1000), p = degreesOf([a + 400, b + 400]), q = degreesOf([a + 600, b + 600]), j = await json(`${STAC}?limit=20&bbox=${[...p, ...q].map((v) => v.toFixed(5)).join(',')}`);
+      const f = j.features.filter((x) => x.id.endsWith(`_${a / 1000}-${b / 1000}`)).sort((x, y) => (x.id < y.id ? 1 : -1))[0], url = f && Object.values(f.assets).map((v) => v.href).find((h) => /_0\.5_2056_5728\.tif$/.test(h)); if (!url) continue;
+      const image = await (await fromUrl(url, { blockSize: 262144, cacheSize: 60 })).getImage(), W = image.getWidth();
+      for (const c of list) {
+        const e = E + (c % nx) * dx, n = N + Math.floor(c / nx) * dx, x0 = Math.max(0, Math.round((e - a) / R)), x1 = Math.min(W, Math.round((e + dx - a) / R)), y0 = Math.max(0, Math.round((b + 1000 - n - dx) / R)), y1 = Math.min(W, Math.round((b + 1000 - n) / R)); if (x1 <= x0 || y1 <= y0) continue;
+        const [d] = await image.readRasters({ window: [x0, y0, x1, y1], samples: [0] }), g = known.get(c) ?? known.set(c, new Float32Array(k * k).fill(NaN)).get(c), ox = Math.round((a - e) / R) + x0, oy = Math.round((b + 1000 - n) / R) - 1 - y0;
+        for (let r = 0; r < y1 - y0; r++) for (let i = 0; i < x1 - x0; i++) { const v = d[r * (x1 - x0) + i], X = ox + i, Y = oy - r; if (v > 0 && v < 5000 && X >= 0 && Y >= 0 && X < k && Y < k) g[X + Y * k] = v; }
+        status(++done / want.length);
+      }
+    }
+  }
+  return (x, y) => { const i = Math.floor(x / dx), j = Math.floor(y / dx), g = known.get(i + j * nx); if (!g) return NaN; return g[Math.min(k - 1, Math.floor((x - i * dx) / R)) + Math.min(k - 1, Math.floor((y - j * dx) / R)) * k]; };
+}
+
+/**
  * polygon: outline in LV95, cell: size in m.
  * Returns the site for the model and all the pieces the interface shows.
  */

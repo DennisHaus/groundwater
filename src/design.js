@@ -2,10 +2,12 @@
 import { COVER, COVERS, GroundSim, drainage, headDrainage, EDGES, LAYERS } from './sim.js';
 import { insidePolygon, boxOf } from './geo.js';
 import { shapes } from './detail.js';
+import { buildNest, meshHeights } from './nest.js';
+export { meshHeights };
 
 /** area: drawn as polygon, line, or point. The fields name the settings a tool uses. */
 export const WORKS = {
-  basin: { label: 'INFILTRATION BASIN', kind: 'area', colour: [0.247, 0.494, 0.639], fields: ['depth'], hint: 'A dug hollow that holds water back and lets it seep away.' },
+  basin: { label: 'INFILTRATION BASIN', kind: 'area', colour: [0.247, 0.494, 0.639], fields: ['depth'], hint: 'A dug hollow that holds water back and lets it seep away. On a slope it becomes a stair of level hollows with banks.' },
   swales: { label: 'CONTOUR SWALES', kind: 'area', colour: [0.31, 0.561, 0.525], fields: ['spacing', 'depth'], hint: 'Shallow trenches along the contour lines, four times as wide as deep.' },
   terraces: { label: 'TERRACES', kind: 'area', colour: [0.725, 0.541, 0.235], fields: ['spacing'], hint: 'Level strips behind dry-stone walls. Water stays longer, the soil becomes deeper.' },
   pond: { label: 'LINED POND', kind: 'area', colour: [0.184, 0.373, 0.549], fields: ['depth'], hint: 'Stores water on the surface. Little of it seeps away.' },
@@ -77,25 +79,8 @@ export function along(points, { nx, ny, dx }) {
   return [...new Set(out)];
 }
 
-/** Upper surface of a triangle soup on a grid; NaN where there is none. */
-export function meshHeights(t, { nx, ny, dx }) {
-  const z = new Float32Array(nx * ny).fill(NaN);
-  for (let k = 0; k < t.length; k += 9) {
-    const ax = t[k] / dx - 0.5, ay = t[k + 1] / dx - 0.5, bx = t[k + 3] / dx - 0.5, by = t[k + 4] / dx - 0.5, cx = t[k + 6] / dx - 0.5, cy = t[k + 7] / dx - 0.5;
-    const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
-    if (Math.abs(d) < 1e-12) continue;
-    for (let j = Math.max(0, Math.ceil(Math.min(ay, by, cy))); j <= Math.min(ny - 1, Math.floor(Math.max(ay, by, cy))); j++) for (let i = Math.max(0, Math.ceil(Math.min(ax, bx, cx))); i <= Math.min(nx - 1, Math.floor(Math.max(ax, bx, cx))); i++) {
-      const v = ((i - ax) * (cy - ay) - (cx - ax) * (j - ay)) / d, w = ((bx - ax) * (j - ay) - (i - ax) * (by - ay)) / d;
-      if (v < -1e-6 || w < -1e-6 || v + w > 1 + 1e-6) continue;
-      const h = t[k + 2] + v * (t[k + 5] - t[k + 2]) + w * (t[k + 8] - t[k + 2]), c = i + j * nx;
-      if (!(z[c] >= h)) z[c] = h;
-    }
-  }
-  return z;
-}
-
 /** The site with all works applied. The original stays as it is. */
-export function applyWorks(site, ops) {
+export function applyWorks(site, ops, close = null) {
   if (!ops.length) return site;
   const n = site.nx * site.ny, F = site.fine;
   const s = { ...site, z: Float64Array.from(site.z), cover: site.cover.slice(), thickness: site.thickness.slice(), kLoose: site.kLoose.slice(), springs: site.springs.map((q) => ({ ...q })), fine: { ...F, z: F.z.slice(), raw: F.z.slice() } };
@@ -152,7 +137,35 @@ export function applyWorks(site, ops) {
       if (s.inside[c]) s.springs.push({ cell: c, e: s.E + x, n: s.N + y, z: s.z[c], captured: true, depth: o.depth, work: id, kind: 'intake', id: 0 });
     }
   });
+  refine(s, site, ops, close);
   return s;
+}
+
+/** Below drawn works the cells are divided; soil, springs, ditches and walls move onto the small cells. */
+function refine(s, site, ops, close) {
+  const N = s.nest = buildNest(site, ops, close, (cells) => cells.map((c) => s.cover[c])); if (!N) return;
+  const n = s.nx * s.ny, m = N.z.length, X = s.nx * N.q, grid = { nx: X, ny: s.ny * N.q, dx: N.g }, at = new Map(); for (let q = 0; q < m; q++) at.set(N.sx[q] + N.sy[q] * X, q);
+  const D = N.design; let T = null;
+  ops.forEach((o, id) => {
+    if (o.type === 'rule') { T ??= s.design; return; }
+    if (o.type === 'mesh') return;
+    if (WORKS[o.type].kind === 'area') for (const [c, f] of shares(o.points, grid)) {
+      const q = at.get(c); if (q === undefined) continue;
+      if (o.type === 'pond') D.infiltrate[q] *= 1 - 0.97 * f;
+      if (o.type === 'terraces') { D.infiltrate[q] *= 1 + 0.5 * f; D.root[q] *= 1 + 0.3 * f; }
+      if (o.type === 'soil') { D.infiltrate[q] *= 1 + f; D.root[q] *= 1 + 0.4 * f; }
+      if (o.type === 'cover' && f >= 0.5) N.cover[q] = o.cover;
+    }
+    if (o.type === 'dam') for (const c of along(o.points, grid)) { const q = at.get(c); if (q !== undefined) D.barrier[q] = Math.max(D.barrier[q], o.depth); }
+    if (o.type === 'ditch') {
+      s.springs = s.springs.filter((q) => q.work !== id); const cells = along(o.points, grid).map((c) => at.get(c)).filter((q) => q !== undefined); if (!cells.length) return;
+      const exit = n + (N.z[cells[0]] < N.z[cells.at(-1)] ? cells[0] : cells.at(-1));
+      // The floor of the ditch is the ground here: water stands no higher than it.
+      for (const q of cells) s.springs.push({ cell: n + q, e: s.E + (N.sx[q] + 0.5) * N.g, n: s.N + (N.sy[q] + 0.5) * N.g, z: N.z[q], captured: false, depth: o.depth, exit, work: id, kind: 'ditch', id: 0 });
+    }
+  });
+  if (T) for (let q = 0; q < m; q++) for (const k of ['infiltrate', 'root', 'kc', 'irrigate']) { const v = T[k][N.parent[q]]; if (ops.some((o) => o.type === 'rule') && (k === 'irrigate' || k === 'kc')) D[k][q] = v; }
+  for (const p of s.springs) if (p.kind !== 'ditch') { const q = at.get(Math.floor((p.e - s.E) / N.g) + Math.floor((p.n - s.N) / N.g) * X); if (q !== undefined) p.cell = n + q; }
 }
 
 /** The fine terrain for the ways of the water, with all works that lead or hold water. */
@@ -184,24 +197,23 @@ export const coverName = (c) => COVERS[c].name;
 // ------------------------------------------------------------------- maps
 
 /**
- * Groundwater at a moment: heads, directions and the time it needs to come out,
- * in years. Exits are springs, wet ground and the edge of the model.
+ * Rough time the water in the upper storey needs to a spring or wet ground, in years:
+ * way divided by speed, and speed from textbook values of conductivity and pores.
+ * hang: thickness of the water in the upper storey, cm.
  */
-export function latency(site, params, depth) {
-  const g = new GroundSim(site, params);
-  for (const c of g.order) g.V[c] = g.volumeAt(c, depth[c] / 100);
+export function latency(site, params, hang) {
+  const g = new GroundSim({ ...site, nest: null, springs: [] }, params), { nx, dx } = g;
+  for (const c of g.order) g.U[c] = (hang[c] / 100) * g.pu[c];
   g.table();
-  const { nx, dx } = g, h = headDrainage(g.head, g.order, nx, g.ny, site.inside), years = new Float32Array(g.n), exit = new Uint8Array(g.n);
-  for (const s of site.springs) if (depth[s.cell] / 100 <= s.depth + 0.2) exit[s.cell] = 1;
+  const h = headDrainage(g.hang, g.down, nx, g.ny, site.inside), years = new Float32Array(g.n), exit = new Uint8Array(g.n);
+  for (const s of site.springs) if (s.cell < g.n) exit[s.cell] = 1;
   for (let k = h.order.length - 1; k >= 0; k--) {
     const c = h.order[k], t = h.to[c];
-    if (exit[c] || t < 0 || depth[c] < 20) { years[c] = 0; continue; }
-    const l = dx * (Math.abs(t - c) === 1 || Math.abs(t - c) === nx ? 1 : Math.SQRT2), grad = (g.head[c] - g.head[t]) / l;
-    // Speed of the water in the pores: flow per width over water-filled pore space.
-    const v = (g.T[c] * grad) / Math.max(1e-6, g.V[c]);
-    years[c] = years[t] + l / Math.max(v, 1e-6) / 365;
+    if (exit[c] || t < 0 || g.U[c] > 0.97 * g.cap[c]) { years[c] = 0; continue; }
+    const l = dx * (Math.abs(t - c) === 1 || Math.abs(t - c) === nx ? 1 : Math.SQRT2), v = (g.ku[c] * Math.max(0.01, (g.hang[c] - g.hang[t]) / l)) / g.pu[c];
+    years[c] = years[t] + l / Math.max(v, 1e-5) / 365;
   }
-  return { years, head: g.head, to: h.to, order: h.order };
+  return { years, to: h.to, order: h.order };
 }
 
 /**

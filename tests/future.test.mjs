@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeHill, makeWeather } from '../src/hill.js';
 import { projected, trends, dayNumber, isoOf, yearTable, yearDay } from '../src/weather.js';
-import { meanMap, summary, ascGrid, MEASURES } from '../src/compare.js';
+import { meanMap, summary, ascGrid } from '../src/compare.js';
+import { MAPS, HOW } from '../src/maps.js';
 import { GroundSim } from '../src/sim.js';
 
 const w = makeWeather(), warm = (x, a, b) => { let s = 0, n = 0; for (let d = dayNumber(`${a}-01-01`); d < dayNumber(`${b}-01-01`); d++) { s += x.t[d - x.from]; n++; } return s / n; };
@@ -31,11 +32,11 @@ test('same seed, same weather; other seed, other order; same climate', () => {
 });
 test('difference maps: a copy shows nothing, a lower table shows as lower', () => {
   const cells = [0, 1, 2, 3], f = (day, k) => ({ day, depth: Uint16Array.of(100 + k, 200 + k, 300 + k, 400 + k), soil: Uint8Array.of(9, 9, 9, 9), stress: new Uint8Array(4), recharge: new Uint16Array(4), run: new Float32Array(4) });
-  const A = [f(10, 0), f(20, 100), f(30, 900)], m = meanMap(A, 'table', 5, 25, cells, 4), z = meanMap(A, 'table', 28, 35, cells, 4);
+  const A = [f(10, 0), f(20, 100), f(30, 900)], m = meanMap(A, (q, c) => -q.depth[c] / 100, 5, 25, cells, 4), z = meanMap(A, (q, c) => -q.depth[c] / 100, 28, 35, cells, 4);
   assert.ok(Math.abs(m[0] + 1.5) < 1e-6 && Math.abs(z[0] + 10) < 1e-6);
   const d = z.map((v, i) => v - m[i]), s = summary(d, cells, 0.1); assert.ok(s.down === 1 && s.up === 0 && Math.abs(s.mean + 8.5) < 1e-5);
   const g = ascGrid(d, { nx: 2, ny: 2, dx: 40, E: 2750000, N: 1180000, inside: [1, 1, 1, 0] }).split('\n'); assert.equal(g[6], '-8.5 -9999'); assert.equal(g.length, 9);
-  assert.ok(Object.values(MEASURES).every((q) => q.scale > 0));
+  assert.ok(Object.values(MAPS).every((q) => q.how.length > 60 && (q.kinds || q.scale > 0)) && HOW.ground.feed);
 });
 test('a century on the trend: water is conserved and the springs lose', () => {
   const site = makeHill(), x = projected(w, 2126, 'trend', 1), y = projected(w, 2126, 'today', 1), go = (v) => { const g = new GroundSim(site); g.start(); let s = 0, n = 0, in_ = 0; const S = () => { let a = 0; for (const c of g.order) { a += g.V[c] + g.snow[c] + g.soil[c] + g.pond[c] + g.seep[c]; for (let l = 0; l < 11; l++) a += g.wet[c * 11 + l]; } return a / g.order.length; }, s0 = S(); for (let d = dayNumber('2010-01-01'); d <= v.to; d++) { const k = d - v.from, r = g.step({ p: v.p[k], t: v.t[k], zp: v.zp, zt: v.zt, day: yearDay(d) }, v.gradient); in_ += r.p - r.et - r.runoff - r.edge - r.springs; if (d > dayNumber('2106-01-01')) { s += g.spring[0] + g.spring[1] + g.spring[2]; n++; } } return [s / n, Math.abs(S() - s0 - in_)]; };

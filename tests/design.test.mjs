@@ -41,12 +41,12 @@ test('the dry year lowers the springs of the hillside, average weather does not'
   const x = mean(A.r, '2026-09-01', '2026-09-30', q), y = mean(B.r, '2026-09-01', '2026-09-30', q), z = mean(A.r, '2024-09-01', '2024-09-30', q);
   console.log(`  captured springs, m³/day: September 2024 ${z.toFixed(0)}, 2026 ${x.toFixed(0)}, 2026 with average weather ${y.toFixed(0)}`);
   assert.ok(x < 0.8 * y);
-  const h = headDrainage(A.g.head, A.g.order, site.nx, site.ny, site.inside), m = upstream(h.to, h.order, site.springs[1].cell);
+  const h = headDrainage(A.g.hang, A.g.down, site.nx, site.ny, site.inside), m = upstream(h.to, h.order, site.springs[1].cell);
   assert.ok(m.reduce((a, b) => a + b, 0) > 3);
 });
 test('an underground dam raises the water table above it, a ditch lowers it', () => {
   const line = [[1400, 300], [1400, 1800]], A = run(site, w, '2018-01-01', '2022-06-01').g, B = run(applyWorks(site, [{ type: 'dam', points: line, depth: 20 }]), w, '2018-01-01', '2022-06-01').g, C = run(applyWorks(site, [{ type: 'ditch', points: line, depth: 3 }]), w, '2018-01-01', '2022-06-01').g;
-  const at = (g, x) => { let s = 0; for (let j = 12; j < 40; j++) s += g.head[Math.floor(x / 40) + j * site.nx]; return s / 28; };
+  const at = (g, x) => { let s = 0, k = 0; for (const c of g.order) { const i = c < g.coarse ? c % g.nx : Math.floor(g.nest.sx[c - g.coarse] / g.nest.q), j = c < g.coarse ? Math.floor(c / g.nx) : Math.floor(g.nest.sy[c - g.coarse] / g.nest.q); if (i === Math.floor(x / 40) && j >= 12 && j < 40) { s += g.hang[c] * g.area[c]; k += g.area[c]; } } return s / k; };
   console.log(`  above the line: ${(at(B, 1460) - at(A, 1460)).toFixed(2)} m with the dam, ${(at(C, 1420) - at(A, 1420)).toFixed(2)} m with the ditch`);
   assert.ok(at(B, 1460) > at(A, 1460) && at(C, 1420) < at(A, 1420));
 });
@@ -59,7 +59,7 @@ test('strategies for a whole area reach cells and change the balance', () => {
   assert.ok(a[0] === 0 && b[0] > 0 && b[1] < a[1] && c[1] < a[1]);
 });
 test('maps: water takes longer from further away, places score between 0 and 1', () => {
-  const { g } = run(site, w, '2020-01-01', '2024-06-01'), depth = Uint16Array.from(site.z, (z, c) => Math.max(0, (z - g.head[c]) * 100));
+  const { g } = run(site, w, '2020-01-01', '2024-06-01'), depth = Uint16Array.from(site.z, (z, c) => (g.U[c] / g.pu[c]) * 100);
   const L = latency(site, {}, depth), far = [...L.order].filter((c) => L.to[c] >= 0 && L.years[c] > 0).every((c) => L.years[c] >= L.years[L.to[c]]);
   const s = suitability(site, depth, new Float32Array(site.z.length).fill(1)), y = [...L.years].filter((v) => v > 0).sort((a, b) => a - b);
   console.log(`  median ${y[y.length >> 1].toFixed(1)} years, longest ${y.at(-1).toFixed(0)}`);
@@ -72,4 +72,14 @@ test('storage: the size that is asked for is just enough', () => {
 test('a warmer climate dries the springs further', () => {
   const m = (cl) => { const f = future(w, 'last', 2, CLIMATES[cl]); return mean(run(site, f, '2016-01-01', isoOf(f.to)).r, isoOf(f.to - 60), isoOf(f.to), [0, 1, 2]); };
   const a = m('now'), b = m('three'); console.log(`  last year repeated twice: ${a.toFixed(0)} m³/day, in a 3 °C world ${b.toFixed(0)}`); assert.ok(b < a);
+});
+
+test('water below works: a hollow fills, a ditch drains, and nothing is lost', () => {
+  const sq = [[1700, 800], [1760, 800], [1760, 850], [1700, 850]], total = (g) => { let v = 0; for (const c of g.order) { let x = g.V[c] + g.U[c] + g.snow[c] + g.soil[c] + g.pond[c] + g.seep[c]; for (let i = 0; i < 12; i++) x += g.wet[c * 12 + i]; v += x * g.w[c]; } for (const k of ['held', 'next', 'kept']) for (const q of g.fine[k]) v += q / g.total; return v; };
+  for (const o of [{ type: 'basin', points: sq, depth: 1.5 }, { type: 'terraces', points: sq, spacing: 12 }, { type: 'ditch', points: [[1700, 800], [1650, 900]], depth: 1.5 }]) {
+    const g = new GroundSim(applyWorks(site, [o])); g.start(); const a = total(g); let gain = 0, most = 0;
+    for (let d = dayNumber('2020-01-01'); d < dayNumber('2020-10-01'); d++) { const k = d - w.from, r = g.step({ p: w.p[k] * 2, t: w.t[k], zp: w.zp, zt: w.zt, day: yearDay(d) }, w.gradient); gain += r.p - r.et - r.runoff - r.edge - r.springs; most = Math.max(most, g.fine.held.reduce((x, y) => x + y, 0)); }
+    console.log(`  ${o.type}: surface every ${g.nest.h} m, holds up to ${most.toFixed(0)} m³ of ${g.fine.vol.reduce((x, y) => x + y, 0).toFixed(0)}, error ${(1000 * Math.abs(total(g) - a - gain)).toExponential(1)} mm`);
+    assert.ok(g.nest.h <= 0.5 && Math.abs(total(g) - a - gain) < 1e-5); if (o.type === 'basin') assert.ok(g.fine.vol.reduce((x, y) => x + y, 0) > 200);
+  }
 });

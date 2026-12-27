@@ -16,6 +16,7 @@ export const RAMPS = {
   recharge: ['#e8dfca', '#c8d4c8', '#8db3bd', '#4a769a'].map(hex),
   snow: ['#d9ceb8', '#ebe8e0', '#ffffff'].map(hex),
   stress: ['#c6cfa4', '#e0c893', '#cd8a64', '#ad5440'].map(hex),
+  balance: ['#a94f3b', '#d9a583', '#ece3cf', '#9dbfc8', '#4a769a'].map(hex),
   suit: ['#e4dcc9', '#c5cfb2', '#8fb09a', '#4f8573'].map(hex)
 };
 export function ramp(name, t, out = []) {
@@ -124,7 +125,7 @@ export class View {
   /** grid: fine surface { nx, ny, dx, z }, fold: fine cells per model cell. */
   build({ nx, ny, dx, z, valid, fold, springs, drops }) {
     this.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); });
-    this.group.clear(); this.streams = this.contours = this.patch = this.patchOver = this.houses = null; this.detail = null; this.texture?.dispose(); this.texture = null; this.ways = null;
+    this.group.clear(); this.streams = this.contours = this.patch = this.patchOver = this.houses = null; this.detail = null; this.touched = null; this.near = null; this.texture?.dispose(); this.texture = null; this.ways = null;
     Object.assign(this, { nx, ny, dx, fold, springs, drops, angle: 0 });
     const n = nx * ny;
     this.k = SIZE / Math.max(nx * dx, ny * dx);
@@ -166,7 +167,7 @@ export class View {
     this.sectionLine = line(new THREE.Color(...COLOURS.ink), 0.9); this.sectionLine.renderOrder = 6;
     this.draft = line(new THREE.Color(...COLOURS.dry)); this.draft.renderOrder = 7;
     this.works = new THREE.Group();
-    this.path = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); this.path.renderOrder = 4; this.path.frustumCulled = false; this.path.visible = false;
+    this.path = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); this.path.renderOrder = 4; this.path.frustumCulled = false; this.path.visible = false;
     this.group.add(this.path, this.over, this.ground, this.skirt, this.table, this.above, this.below, this.dots, this.marks, this.sectionLine, this.draft, this.works);
     this.outlines = this.lineSet(COLOURS.ink, 0.8); this.outlines.renderOrder = 4;
     this.ways = this.lineSet(COLOURS.way, 0.6); this.ways.renderOrder = 3; this.group.add(this.outlines, this.ways);
@@ -186,13 +187,23 @@ export class View {
   }
 
   /** Height of the ground with the shapes of the works. */
-  surfaceAt(x, y) { return this.heightAt(x, y) + (this.detail ? this.detail.at(x, y)[0] : 0); }
+  surfaceAt(x, y) { return this.detail ? this.nearAt(x, y) + this.detail.at(x, y)[0] : this.heightAt(x, y); }
+
+  /** Terrain of half a metre below the works, blended into the mesh around it. */
+  nearAt(x, y) {
+    const h = this.heightAt(x, y); if (!this.close || !this.touched) return h;
+    const { nx, ny, dx, touched: T } = this, u = x / dx - 0.5, v = y / dx - 0.5, i = Math.floor(u), j = Math.floor(v); if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1 || !T[i + j * nx]) return h;
+    const z = this.close(x, y); if (!(z === z)) return h; const p = u - i, q = v - j, on = (a, b) => a >= 0 && b >= 0 && a < nx && b < ny && T[a + b * nx]; let w = 1;
+    if (!on(i - 1, j)) w = Math.min(w, p); if (!on(i + 1, j)) w = Math.min(w, 1 - p); if (!on(i, j - 1)) w = Math.min(w, q); if (!on(i, j + 1)) w = Math.min(w, 1 - q);
+    if (!on(i - 1, j - 1)) w = Math.min(w, Math.hypot(p, q)); if (!on(i + 1, j - 1)) w = Math.min(w, Math.hypot(1 - p, q)); if (!on(i - 1, j + 1)) w = Math.min(w, Math.hypot(p, 1 - q)); if (!on(i + 1, j + 1)) w = Math.min(w, Math.hypot(1 - p, 1 - q));
+    return h + (z - h) * w;
+  }
 
   /** make(base, grain): shapes of the works, or null. The mesh below them is refined. */
   setDetail(make) {
     this.make = make; this.detail = null; this.touched = null;
     if (make) {
-      const { nx, ny, dx } = this, base = (x, y) => this.heightAt(x, y), first = make(base, Math.min(1, dx / 4));
+      const { nx, ny, dx } = this, base = (x, y) => this.nearAt(x, y), first = make((x, y) => this.heightAt(x, y), Math.min(1, dx / 4));
       if (first.list.length) {
         const T = this.touched = new Uint8Array(nx * ny); let n = 0;
         for (const s of first.list) { const b = s.box, m = s.reach + dx; for (let j = Math.max(0, Math.floor((b[1] - m) / dx - 0.5)); j <= Math.min(ny - 2, (b[3] + m) / dx); j++) for (let i = Math.max(0, Math.floor((b[0] - m) / dx - 0.5)); i <= Math.min(nx - 2, (b[2] + m) / dx); i++) { const c = i + j * nx; if (!T[c] && first.touches((i + 0.5) * dx, (j + 0.5) * dx, (i + 1.5) * dx, (j + 1.5) * dx)) { T[c] = 1; n++; } } }
@@ -206,11 +217,11 @@ export class View {
   buildPatch() {
     for (const m of [this.patch, this.patchOver]) if (m) { this.group.remove(m); m.geometry.dispose(); }
     this.patch = this.patchOver = null; if (!this.detail) return;
-    const { nx, ny, dx, sub: S } = this, id = new Map(), P = [], U = [], at = [], w = [], tint = [], index = [], quad = this.whole;
+    const { nx, ny, dx, sub: S } = this, id = new Map(), P = [], U = [], at = [], w = [], tint = [], place = [], index = [], quad = this.whole;
     const point = (gi, gj, i, j) => {
       const key = gi + gj * (nx * S + 1), old = id.get(key); if (old !== undefined) return old;
       const x = (gi / S + 0.5) * dx, y = (gj / S + 0.5) * dx, p = gi / S - i, q = gj / S - j, c = i + j * nx, [dz, kind] = this.detail.at(x, y), n = P.length / 3;
-      P.push(this.X(x), this.Y(this.heightAt(x, y) + dz), this.Z(y)); U.push(x / (nx * dx), y / (ny * dx)); at.push(c, c + 1, c + nx, c + nx + 1); w.push((1 - p) * (1 - q), p * (1 - q), (1 - p) * q, p * q); tint.push(kind);
+      P.push(this.X(x), this.Y(this.nearAt(x, y) + dz), this.Z(y)); place.push(x, y); U.push(x / (nx * dx), y / (ny * dx)); at.push(c, c + 1, c + nx, c + nx + 1); w.push((1 - p) * (1 - q), p * (1 - q), (1 - p) * q, p * q); tint.push(kind);
       id.set(key, n); return n;
     };
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
@@ -220,15 +231,16 @@ export class View {
     if (!index.length) return;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(P.length).fill(0.88), 3)); g.setIndex(index); g.computeVertexNormals();
     this.patch = new THREE.Mesh(g, this.ground.material); this.patchOver = new THREE.Mesh(g, this.over.material); this.patchOver.renderOrder = 1; this.patchOver.visible = this.over.visible;
-    this.patch.frustumCulled = this.patchOver.frustumCulled = false; this.patchData = { at: Uint32Array.from(at), w: Float32Array.from(w), tint: Uint16Array.from(tint) }; this.group.add(this.patch, this.patchOver); this.paintPatch();
+    this.patch.frustumCulled = this.patchOver.frustumCulled = false; this.patchData = { at: Uint32Array.from(at), w: Float32Array.from(w), tint: Uint16Array.from(tint), place: Float32Array.from(place) }; this.group.add(this.patch, this.patchOver); this.paintPatch();
   }
   paintPatch() {
     if (!this.patch) return;
-    const { at, w, tint } = this.patchData, base = this.ground.geometry.attributes.color.array, a = this.patch.geometry.attributes.color, o = a.array;
+    const { at, w, tint, place } = this.patchData, near = this.near, own = [0, 0, 0], base = this.ground.geometry.attributes.color.array, a = this.patch.geometry.attributes.color, o = a.array;
     for (let v = 0; v < tint.length; v++) {
       let r = 0, g = 0, b = 0; for (let e = 4 * v; e < 4 * v + 4; e++) { const c = 3 * at[e], k = w[e]; r += k * base[c]; g += k * base[c + 1]; b += k * base[c + 2]; }
+      const mine = near?.(place[2 * v], place[2 * v + 1], own); if (mine) { r = own[0]; g = own[1]; b = own[2]; }
       const kind = tint[v] & 15, t = kind === KIND.cover ? [['grass', '#94ab84', '#adb88c', '#aaa69d', '#bf9d90'][tint[v] >> 4] ?? 'grass', 0.75] : TINT[kind];
-      if (t) { const q = COLOURS[t[0]] ?? hex(t[0]), k = t[1]; r += k * (q[0] - r); g += k * (q[1] - g); b += k * (q[2] - b); }
+      if (t) { const q = COLOURS[t[0]] ?? hex(t[0]), k = mine && kind !== KIND.wall && kind !== KIND.water ? 0.35 * t[1] : t[1]; r += k * (q[0] - r); g += k * (q[1] - g); b += k * (q[2] - b); }
       o[3 * v] = r; o[3 * v + 1] = g; o[3 * v + 2] = b;
     }
     a.needsUpdate = true;
@@ -265,21 +277,23 @@ export class View {
     h.geometry.setIndex(keep); this.dirty = true;
   }
 
-  /** Ways from a point: [{ points, colour, dashed }], as bands of the given width in metres. */
+  /** Ways from a point: [{ points, colour, dotted }], as calm lines that grow thinner and fade with the distance. */
   setPath(list, width) {
-    const P = [], C = [];
-    // A pale rim keeps the way apart from everything below it.
-    for (const { points: p, colour, dashed, rim } of list.flatMap((q) => [{ ...q, dashed: false, colour: COLOURS.paper, rim: true }, q])) for (let k = 1; k < p.length; k++) {
-      if (dashed && Math.floor(k / 3) % 2) continue;
-      const a = p[k - 1], b = p[k], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, half = width * (rim ? 0.95 : 0.5), u = ((b[0] - a[0]) / l) * half, v = ((b[1] - a[1]) / l) * half, A = [a[0] - u * 0.3, a[1] - v * 0.3], B = [b[0] + u * 0.3, b[1] + v * 0.3];
-      const q = [[A[0] - v, A[1] + u], [A[0] + v, A[1] - u], [B[0] + v, B[1] - u], [B[0] - v, B[1] + u]].map(([x, y]) => [this.X(x), this.Y(this.surfaceAt(x, y)) + (rim ? 0.14 : 0.24), this.Z(y)]);
-      for (const i of [0, 1, 2, 0, 2, 3]) { P.push(...q[i]); C.push(...colour); }
+    const P = [], C = [], index = [];
+    for (const { points, colour, dotted } of list) {
+      let p = points.map((q) => [...q]); for (let r = 0; r < 6; r++) p = p.map((q, k) => (k && k < p.length - 1 ? [0.25 * p[k - 1][0] + 0.5 * q[0] + 0.25 * p[k + 1][0], 0.25 * p[k - 1][1] + 0.5 * q[1] + 0.25 * p[k + 1][1]] : q));
+      const n = p.length; let run = 0, before = -1;
+      for (let k = 0; k < n; k++) {
+        const a = p[Math.max(0, k - 1)], b = p[Math.min(n - 1, k + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t = k / Math.max(1, n - 1), half = width * 0.5 * (1 - 0.45 * t), u = (-(b[1] - a[1]) / l) * half, v = ((b[0] - a[0]) / l) * half; if (k) run += Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]);
+        for (const s of [1, -1]) { const x = p[k][0] + s * u, y = p[k][1] + s * v; P.push(this.X(x), this.Y(this.surfaceAt(p[k][0], p[k][1])) + 0.13, this.Z(y)); C.push(...colour, 0.95 - 0.6 * t); }
+        const now = P.length / 3 - 2; if (before >= 0 && !(dotted && Math.floor(run / (5 * width)) % 2)) index.push(before, before + 1, now + 1, before, now + 1, now); before = now;
+      }
     }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 4)); g.setIndex(index);
     this.path.geometry.dispose(); this.path.geometry = g; this.path.visible = P.length > 0; this.dirty = true;
   }
 
-  symbolSet(count, depthTest) {
+    symbolSet(count, depthTest) {
     const g = new THREE.BufferGeometry(), a = (name, size) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage));
     a('position', 3); a('tint', 3); a('size', 1); a('kind', 1);
     const m = new THREE.ShaderMaterial({ uniforms: this.uniforms, transparent: true, depthWrite: false, depthTest,
@@ -489,8 +503,8 @@ export class View {
    * colour(c, out): base colour of a fine cell. depth: distance to the water
    * table per fine cell. sat(cell, layer): water content of a model cell.
    */
-  update({ colour, depth, sat, cellOf, opacity, table, faces }) {
-    const { nx, ny } = this, n = nx * ny, zb = this.zb;
+  update({ colour, near, depth, sat, cellOf, opacity, table, faces }) {
+    this.near = near; const { nx, ny } = this, n = nx * ny, zb = this.zb;
     const gc = this.ground.geometry.attributes.color, col = gc.array, out = [0, 0, 0];
     for (let c = 0; c < n; c++) { if (!this.valid[c]) continue; colour(c, out); col[3 * c] = out[0]; col[3 * c + 1] = out[1]; col[3 * c + 2] = out[2]; }
     gc.needsUpdate = true; this.paintPatch();

@@ -36,13 +36,12 @@ export function split({ xyz, id }, ground) {
   return out;
 }
 
-/** One vertical shift for all houses: their heights use another zero than the terrain. */
+/** The heights are those of the terrain. Only if all houses of a place float or sink are they moved, together. */
 export function settle(houses) {
-  const d = houses.map((h) => h.base - h.low).sort((a, b) => a - b), shift = d.length ? d[d.length >> 1] : 0;
-  const xyz = new Float32Array(houses.reduce((s, h) => s + h.t.length, 0)); let o = 0;
-  // Houses whose own offset differs much from the others stand on the terrain by themselves.
-  for (const h of houses) { const s = Math.abs(h.base - h.low - shift) > 6 ? h.base - h.low : shift; for (let k = 0; k < h.t.length; k++) xyz[o + k] = h.t[k] + (k % 3 === 2 ? s : 0); o += h.t.length; }
-  return { xyz, count: houses.length, shift };
+  const d = houses.map((h) => h.base - h.low).sort((a, b) => a - b), middle = d.length ? d[d.length >> 1] : 0, shift = Math.abs(middle) > 20 ? middle : 0;
+  const good = houses.filter((h) => Math.abs(h.base - h.low - shift) < 60), xyz = new Float32Array(good.reduce((s, h) => s + h.t.length, 0)); let o = 0;
+  for (const h of good) { for (let k = 0; k < h.t.length; k++) xyz[o + k] = h.t[k] + (k % 3 === 2 ? shift : 0); o += h.t.length; }
+  return { xyz, count: good.length, shift };
 }
 
 /** Names of places and summits: [{ name, x, y, rank }], the most important first. */

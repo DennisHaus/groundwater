@@ -28,9 +28,12 @@ function decode(D, buffer, E, N) {
   const v = new DataView(buffer), text = (o, l) => new TextDecoder().decode(new Uint8Array(buffer, o, l)); if (text(0, 4) !== 'b3dm') return null;
   const [a, b, c, d] = [12, 16, 20, 24].map((o) => v.getUint32(o, true)), centre = JSON.parse(text(28, a)).RTC_CENTER ?? [0, 0, 0], o = 28 + a + b + c + d;
   const jl = v.getUint32(o + 12, true), g = JSON.parse(text(o + 20, jl)), bin = o + 20 + jl + 8, xyz = [], id = [];
+  let part = 0;
   const draw = (n, up) => {
     const node = g.nodes[n], R = quaternion(node.rotation ?? [0, 0, 0, 1]), T = node.translation ?? [0, 0, 0], S = node.scale ?? [1, 1, 1], M = node.matrix;
     const here = (p) => { const q = M ? [M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13], M[2] * p[0] + M[6] * p[1] + M[10] * p[2] + M[14]] : [0, 1, 2].map((k) => R[3 * k] * p[0] * S[0] + R[3 * k + 1] * p[1] * S[1] + R[3 * k + 2] * p[2] * S[2] + T[k]); return up(q); };
+    // Every mesh counts its buildings from nought.
+    const first = part; if (node.mesh !== undefined) part += 4096;
     if (node.mesh !== undefined) for (const p of g.meshes[node.mesh].primitives) {
       const x = p.extensions?.KHR_draco_mesh_compression; if (!x || (p.mode ?? 4) !== 4) continue;
       const w = g.bufferViews[x.bufferView], bytes = new Int8Array(buffer, bin + (w.byteOffset ?? 0), w.byteLength), dec = new D.Decoder(), db = new D.DecoderBuffer(); db.Init(bytes, bytes.length);
@@ -40,7 +43,7 @@ function decode(D, buffer, E, N) {
         const has = x.attributes._BATCHID !== undefined; if (has) dec.GetAttributeFloatForAllPoints(mesh, dec.GetAttributeByUniqueId(mesh, x.attributes._BATCHID), bat);
         const n = mesh.num_points(), at = new Float64Array(3 * n), tri = new D.DracoInt32Array();
         for (let i = 0; i < n; i++) { const q = here([pos.GetValue(3 * i), pos.GetValue(3 * i + 1), pos.GetValue(3 * i + 2)]), e = toLV95(q[0] + centre[0], -q[2] + centre[1], q[1] + centre[2]); at[3 * i] = e[0] - E; at[3 * i + 1] = e[1] - N; at[3 * i + 2] = e[2]; } // y up → z up
-        for (let f = 0; f < mesh.num_faces(); f++) { dec.GetFaceFromMesh(mesh, f, tri); for (let k = 0; k < 3; k++) { const i = tri.GetValue(k); xyz.push(at[3 * i], at[3 * i + 1], at[3 * i + 2]); id.push(has ? bat.GetValue(i) : 0); } }
+        for (let f = 0; f < mesh.num_faces(); f++) { dec.GetFaceFromMesh(mesh, f, tri); for (let k = 0; k < 3; k++) { const i = tri.GetValue(k); xyz.push(at[3 * i], at[3 * i + 1], at[3 * i + 2]); id.push(first + (has ? bat.GetValue(i) : 0)); } }
         for (const m of [pos, bat, tri]) D.destroy(m);
       }
       for (const m of [mesh, db, dec]) D.destroy(m);
@@ -59,7 +62,7 @@ onmessage = async ({ data: { region, E, N } }) => {
       while (i < list.length) {
         let t = null; try { t = decode(D, await (await get(list[i++])).arrayBuffer(), E, N); } catch (e) { console.warn(e); }
         done++; if (!t) continue;
-        const xyz = Float32Array.from(t.xyz), id = Uint16Array.from(t.id); postMessage({ xyz, id, done, of: list.length }, [xyz.buffer, id.buffer]);
+        const xyz = Float32Array.from(t.xyz), id = Uint32Array.from(t.id); postMessage({ xyz, id, done, of: list.length }, [xyz.buffer, id.buffer]);
       }
     }));
     postMessage({ end: true, of: list.length });

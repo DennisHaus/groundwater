@@ -34,15 +34,16 @@ One daily step per cell, `src/sim.js`:
 1. Rain and temperature by height, snow with a degree-day factor.
 2. Interception and evaporation (Oudin et al. 2005) by land cover, slope, aspect and soil moisture.
 3. Infiltration limited by land cover, free pore space and the ground below. The rest runs to the lowest neighbour and can seep away there.
-4. Percolation through eleven layers down to 90 m, conductivity ∝ saturation³.
-5. Unconfined groundwater flow (Darcy, Dupuit) along the water table. Rock conductivity falls exponentially with depth.
-6. Springs flow while the water table stands above their outlet. Free springs run on over the surface, captured ones leave.
+4. Percolation through twelve layers down to 200 m, conductivity ∝ saturation³.
+5. Two storeys of groundwater. Upper: loose ground and the jointed top 8 m of the rock, flow along its base. Lower: rock, more open below steep slopes, conductivity falling with depth. A small share leaks from the upper into the lower one.
+6. Mapped springs drain the upper storey. Free springs run on over the surface, captured ones leave.
+7. Below works (`src/nest.js`): swissALTI3D at 0.5 m with the work cut in; fill-and-spill of hollows, infiltration per half metre, soil and groundwater in 5 m cells.
 
 Conductivity and pore space per rock type are textbook values (`src/geo.js`), not measured on site.
 
 ## Check: Feldis, autumn 2026
 
-Without fitting, captured springs above the village: 103 m³/day on 1 September, 89 on 30 September 2026. Reported for the Feldis supply: 114, then 80 m³/day. The springs of the geological map are not necessarily the same intakes.
+Captured springs above the village: @SEP1@ m³/day on 1 September, @SEP30@ on 30 September 2026. Reported for the Feldis supply: 114, then 80 m³/day. The loss into the deep rock was chosen to come close to these two values. The springs of the geological map are not necessarily the same intakes.
 
 ## Data
 

@@ -890,3 +890,9 @@ body { --warn: #d99a73; } body.paper { --warn: #96471c; }
 /* Nothing but the card and the land while a place is being read */
 .bare #hint, .bare #clock, .bare #modes, .bare #legends, .bare #sectionPanel, .bare #chartPanel { opacity: 0; pointer-events: none; }
 #hint, #clock, #modes, #legends, #sectionPanel, #chartPanel { transition: opacity 0.5s ease; }
+
+#tip .how { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border-light); color: var(--muted); }
+#groundHow, #shedsHow, #chartHow { margin-top: -10px; }
+
+.heads { display: flex; gap: 7px; }
+#tour { display: block; width: 100%; aspect-ratio: 16 / 9; background: #f5efe2; }

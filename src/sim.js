@@ -31,10 +31,10 @@ export const DEFAULTS = {
   poresLoose: 0.20,    // drainable porosity
   poresRock: 0.03,
   decay: 50,           // m, depth over which rock conductivity falls to 1/e
-  loosen: 5,           // × conductivity of the rock below steep slopes, where it has opened
-  leak: 0.02,          // conductivity of the rock downwards, as a share of that along the slope
+  loosen: 2,           // × conductivity of the rock below steep slopes, where it has opened
+  leak: 0.012,         // conductivity of the rock downwards, as a share of that along the slope
   weathered: 8,        // m, jointed and weathered top of the rock, part of the upper storey
-  joints: 10,          // × conductivity of the rock in it
+  joints: 1,           // × conductivity of the rock in it, at least that of the opened rock
   poresJoints: 0.05,   // drainable porosity of it
   fieldWater: 0.17,    // water plants can use, m per m of soil
   bypass: 0.1,         // share of infiltration that runs through cracks past the roots
@@ -257,9 +257,10 @@ export class GroundSim {
   }
 
   /** Heads, transmissivity and yield from the stored volumes. */
-  table() {
+  table(rock = true) {
     const L = LAYERS, { order, V, U, cumV, cumT, head, hang, T, sy, base, H, pu, z } = this;
-    for (let k = 0; k < order.length; k++) {
+    for (let k = 0; k < order.length; k++) { const c = order[k]; hang[c] = z[c] - H[c] + U[c] / pu[c]; }
+    if (rock) for (let k = 0; k < order.length; k++) {
       const c = order[k], o = c * (L + 1), v = V[c];
       let u = 1;
       while (u < L && cumV[o + u] < v) u++;
@@ -269,7 +270,6 @@ export class GroundSim {
       head[c] = Math.min(z[c] - H[c], base[c] + (DEPTH - EDGES[q + 1]) + f * h);
       T[c] = cumT[o + u - 1] + f * (cumT[o + u] - cumT[o + u - 1]);
       sy[c] = Math.max(0.003, dv / h);
-      hang[c] = z[c] - H[c] + U[c] / pu[c];
     }
   }
 
@@ -396,10 +396,10 @@ export class GroundSim {
   lateral(sum) {
     const { order, dx, V, U, head, hang, T, sy, out, cumV, springs, spring, level, levelU, seep, ea, eb, ew, area, w, cap, ku, pu, H } = this, L = LAYERS;
     seep.fill(0); spring.fill(0); this.springTotal = 0;
-    const steps = this.nest ? 8 : Math.max(4, Math.min(8, Math.ceil((1600 / (dx * dx)) * 4))), dt = 1 / steps, deepEvery = this.nest ? 1 : 2;
+    const steps = this.nest ? 8 : Math.max(4, Math.min(8, Math.ceil((1600 / (dx * dx)) * 4))), dt = 1 / steps, deepEvery = this.nest ? 4 : 2; // the rock answers slowly
     for (let r = 0; r < steps; r++) {
-      this.table();
-      const deep = r % deepEvery === 0, dt2 = dt * deepEvery;
+      const deep = r % deepEvery === 0; this.table(deep);
+      const dt2 = dt * deepEvery;
       for (let q = 0; q < ea.length; q++) {
         const a = ea[q], c = eb[q], A = area[a] < area[c] ? area[a] : area[c];
         // Water in the loose ground runs along the top of the rock.

@@ -7,11 +7,13 @@ import { recall, keep } from './store.js';
 import { tips } from './tips.js';
 import { toDWG } from './dwg.js';
 import { EDGES, LAYERS, DEPTH, COVERS } from './sim.js';
-import { loadSite, refineSite, boxOf, goodCell, GEO_COLOUR } from './geo.js';
+import { loadSite, refineSite, closeUp, boxOf, goodCell, GEO_COLOUR } from './geo.js';
 import { loadWeather, yearTable, future, averaged, projected, trends, CLIMATES, dayNumber, isoOf, hydroYear } from './weather.js';
 import { makeHill, makeWeather } from './hill.js';
 import { WORKS, RULES, applyWorks, designedFlow, contours, traits, ruleCells, latency, suitability, supply } from './design.js';
-import { MEASURES, meanMap, summary, ascGrid } from './compare.js';
+import { meanMap, summary, ascGrid } from './compare.js';
+import { MAPS, HOW, firstWater } from './maps.js';
+import { touchedCells } from './nest.js';
 import { SiteMap, EXAMPLES } from './map.js';
 import { surface, readBody, toSTL, toOBJ, to3DM } from './models.js';
 import { zip, png, webm, mp4 } from './capture.js';
@@ -32,14 +34,14 @@ const state = {
   pick: 'captured', demand: 0, tank: 200, chart: 'springs',
   ahead: 'none', aheadYears: 2, climate: 'now', warming: 1.6, summerWarming: 2.1, summer: 95, winter: 105,
   horizon: '0', path: 'trend', seed: 1,
-  compare: 'design', measure: 'table', window: '10',
+  compare: 'design', window: '10',
   depth: 1.5, spacing: 15, height: -2, cover: 1,
   rule: 'soil', share: 50, low: 0, high: 4000, spare: true,
-  version: 'now', ground: 'table', opacity: 100, table: false, streams: true, above: true, below: false, dots: true, others: true, dryOnes: true, sheds: 'springs', shedKind: 'under', fills: true, borders: true, minArea: 0.5,
-  contourLines: true, faces: true, drawn: false, ways: true, houses: true, names: true, secLine: true, snowy: false, showChart: true, showLegends: true, theme: 'paper',
+  version: 'now', ground: 'normal', diff: false, opacity: 100, table: false, streams: true, above: true, below: false, dots: true, others: true, dryOnes: true, sheds: 'springs', shedKind: 'under', fills: true, borders: true, minArea: 0.5,
+  contourLines: true, faces: false, drawn: false, ways: true, houses: true, names: true, secLine: true, snowy: true, showChart: true, showLegends: true, theme: 'paper',
   camera: 'perspective', exaggeration: 1, showSection: true, azimuth: 90, shift: 0, cut: false, stretch: 6,
   start: '2015', spin: 8, speed: 12,
-  infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8,
+  infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 3, decay: 50, leak: 1.2, weathered: 8, degreeDay: 3.8,
   coords: 'shifted', printSize: 200, printBase: 5, printScale: 1, filmWhat: 'one', filmWidth: '1920', filmBack: 'transparent', alpha: 'matte', ink: 'dark', imageWhat: 'one', imageWidth: '3840', imageBack: 'transparent', imageInk: 'dark',
   sectionHigh: 196, chartHigh: 122
 };
@@ -150,12 +152,15 @@ function buildControls() {
   note('panelDrought', 'climateNote');
 
   // 2.1 Maps of the ground
-  choice('panelMaps', 'ground', 'GROUND SHOWS', { table: 'DEPTH TO WATER TABLE', soil: 'SOIL MOISTURE', stress: 'DROUGHT STRESS OF PLANTS', recharge: 'WATER REACHING THE WATER TABLE', latency: 'TIME UNTIL IT COMES OUT', suit: 'WHERE HOLDING WATER HELPS', diff: 'DIFFERENCE MAP', snow: 'SNOW', geology: 'GEOLOGY', cover: 'LAND COVER', plain: 'TERRAIN ONLY' }, () => { if (state.ground === 'diff') setMode('diff'); else { notes(); redraw(); } });
+  choice('panelMaps', 'ground', 'GROUND SHOWS', Object.fromEntries(Object.entries(MAPS).map(([k, m]) => [k, m.label])), () => { notes(); redraw(); });
+  note('panelMaps', 'groundHow');
   choice('panelMaps', 'sheds', 'WATERSHEDS', { springs: 'OF THE CHOSEN SPRINGS', all: 'ALL IN THE AREA', none: 'HIDE' }, () => { notes(); redraw(); });
+  note('panelMaps', 'shedsHow');
   check('panelMaps', 'ways', 'LINES ALONG THE WAY OF THE WATER', draw);
-  choice('panelMaps', 'shedKind', 'WATER THAT FLOWS', { under: 'IN THE GROUND', surface: 'ON THE SURFACE' }, () => redraw());
+  choice('panelMaps', 'shedKind', 'WATER THAT FLOWS', { under: 'IN THE GROUND', surface: 'ON THE SURFACE' }, () => { notes(); redraw(); });
   number('panelMaps', 'minArea', 'WATERSHEDS LARGER THAN', { unit: 'km²', min: 0.02, max: 50, log: true, on: () => redraw() });
-  choice('panelMaps', 'chart', 'CHART SHOWS', { springs: 'YIELD OF THE SPRINGS', groundwater: 'STORED GROUNDWATER', runoff: 'RUNOFF', deficit: 'WATER PLANTS LACK' }, draw);
+  choice('panelMaps', 'chart', 'CHART SHOWS', { springs: 'YIELD OF THE SPRINGS', groundwater: 'STORED GROUNDWATER', runoff: 'RUNOFF', deficit: 'WATER PLANTS LACK' }, () => { notes(); redraw(); });
+  note('panelMaps', 'chartHow');
   note('panelMaps', 'mapNote', 'Click any point in the model: the blue line shows where rain on the surface runs, the plum line where the water in the ground goes and comes out.');
 
   // 2.2 Projection
@@ -170,8 +175,8 @@ function buildControls() {
   $('panelFuture').append(el('div', { id: 'futureTable' }));
 
   // 2.3 Difference maps
-  choice('panelCompare', 'compare', 'COMPARE', { design: 'DESIGN − AS IT IS, SAME DATE', time: 'SHOWN DATE − TODAY, AS IT IS', both: 'DESIGN AT SHOWN DATE − AS IT IS TODAY' }, () => setMode('diff'));
-  choice('panelCompare', 'measure', 'OF THE', Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])), () => setMode('diff'));
+  choice('panelCompare', 'compare', 'COMPARE', { design: 'DESIGN − AS IT IS, SAME DATE', time: 'SHOWN DATE − TODAY, AS IT IS', both: 'DESIGN AT SHOWN DATE − AS IT IS TODAY', usual: 'SHOWN 12 MONTHS − MEAN OF ALL YEARS' }, () => setMode('diff'));
+  note('panelCompare', 'compareWhat');
   choice('panelCompare', 'window', 'MEAN OF', { 0: 'THE SHOWN STATE', 1: 'ONE YEAR', 10: 'TEN YEARS', 30: 'THIRTY YEARS' }, () => setMode('diff'));
   note('panelCompare', 'compareNote');
 
@@ -214,7 +219,7 @@ function buildControls() {
   number('panelStrategy', 'high', 'UP TO', { unit: 'm.ü.M.', min: 0, max: 4500, round: 10, on: draw });
   check('panelStrategy', 'spare', 'LEAVE OUT MAPPED SLIDES', draw);
   note('panelStrategy', 'ruleNote');
-  buttons('panelStrategy', ['ADD STRATEGY', () => addWork({ type: 'rule', rule: state.rule, share: state.share, low: state.low, high: state.high, spare: state.spare })], ['WHERE DOES IT HELP?', () => { state.ground = state.ground === 'suit' ? 'table' : 'suit'; syncAll(); }, 'suitButton']);
+  buttons('panelStrategy', ['ADD STRATEGY', () => addWork({ type: 'rule', rule: state.rule, share: state.share, low: state.low, high: state.high, spare: state.spare })], ['WHERE DOES IT HELP?', () => { state.ground = state.ground === 'suit' ? 'normal' : 'suit'; syncAll(); }, 'suitButton']);
 
   // 3.3 Works and variants
   $('panelWorks').append(el('div', { id: 'works', className: 'works' }));
@@ -267,9 +272,11 @@ function buildControls() {
   number('panelGround', 'poresLoose', 'PORES, LOOSE GROUND', { unit: '%', min: 2, max: 35, round: 1, on: redo });
   number('panelGround', 'rock', 'CONDUCTIVITY, ROCK ×', { min: 0.05, max: 20, log: true, on: redo });
   number('panelGround', 'poresRock', 'PORES AND CRACKS, ROCK', { unit: '%', min: 0.3, max: 15, round: 0.1, on: redo });
-  number('panelGround', 'decay', 'ROCK TIGHTENS WITHIN', { unit: 'm', min: 5, max: 100, round: 1, on: redo });
+  number('panelGround', 'weathered', 'JOINTED TOP OF THE ROCK', { unit: 'm', min: 0, max: 40, round: 1, on: redo });
+  number('panelGround', 'leak', 'LOSS INTO THE DEEP ROCK', { unit: '%', min: 0.1, max: 30, log: true, on: redo });
+  number('panelGround', 'decay', 'ROCK TIGHTENS WITHIN', { unit: 'm', min: 5, max: 200, round: 1, on: redo });
   number('panelGround', 'degreeDay', 'SNOW MELT', { unit: 'mm PER °C AND DAY', min: 1, max: 8, round: 0.1, on: redo });
-  buttons('panelGround', ['DEFAULT VALUES', () => { Object.assign(state, { infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8 }); syncAll(); calculate(); }]);
+  buttons('panelGround', ['DEFAULT VALUES', () => { Object.assign(state, { infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 3, decay: 50, leak: 1.2, weathered: 8, degreeDay: 3.8 }); syncAll(); calculate(); }]);
 
   // 6.1 Models and drawings
   choice('panelExport', 'coords', 'COORDINATES', { local: 'LOCAL', shifted: 'LV95 MINUS A ROUND NUMBER', lv95: 'LV95' }, notes);
@@ -425,7 +432,7 @@ function back() { if (!parent) return; const p = parent; parent = p.back; load(p
 
 // ------------------------------------------------------------- calculation
 
-const params = () => ({ infiltration: state.infiltration, bypass: state.bypass / 100, fieldWater: state.fieldWater / 100, loose: state.loose, poresLoose: state.poresLoose / 100, rock: state.rock, poresRock: state.poresRock / 100, decay: state.decay, degreeDay: state.degreeDay / 1000 });
+const params = () => ({ infiltration: state.infiltration, bypass: state.bypass / 100, fieldWater: state.fieldWater / 100, loose: state.loose, poresLoose: state.poresLoose / 100, rock: state.rock, poresRock: state.poresRock / 100, decay: state.decay, leak: state.leak / 100, weathered: state.weathered, degreeDay: state.degreeDay / 1000 });
 const climate = () => (state.climate === 'now' ? null : { warming: state.warming, summerWarming: state.summerWarming, summer: state.summer, winter: state.winter });
 
 function stopRuns() { for (const k of ['now', 'plan']) runs[k]?.worker?.terminate(); for (const w of why?.workers ?? []) w.terminate(); if (why?.workers?.length) { why = null; $('whyButton').disabled = false; } }
@@ -438,19 +445,27 @@ function calculate(both = true) {
   why?.workers?.forEach((w) => w.terminate()); why = null; $('whyButton').disabled = false; $('whyNote').replaceChildren();
   const at = shownFrame()?.day; if (at !== undefined) goal = at;
   if (both) begin('now', site);
-  if (ops.length) begin('plan', applyWorks(site, ops)); else { runs.plan?.worker?.terminate(); runs.plan = null; if (state.version === 'plan') { state.version = 'now'; rebuildGeo(); } }
+  if (ops.length) plan(); else { planned++; runs.plan?.worker?.terminate(); runs.plan = null; if (state.version === 'plan') { state.version = 'now'; rebuildGeo(); } }
   syncAll();
 }
 
+/** Reads the terrain of half a metre below the works, then calculates the design. */
+let planned = 0; const nearby = { site: null, known: null, close: null };
+async function plan() {
+  const mine = ++planned, S = site, id = ticket; if (nearby.site !== S) Object.assign(nearby, { site: S, known: new Map(), close: null });
+  if (!S.invented) try { nearby.close = await closeUp(S, touchedCells(S, ops), nearby.known, (f) => { if (mine === planned) setStatus(`READING TERRAIN AT 0.5 m · ${Math.round(100 * f)} %`); }); } catch (e) { console.warn('close terrain', e); }
+  if (mine !== planned || id !== ticket || !ops.length) return;
+  begin('plan', applyWorks(S, ops, nearby.close)); if (state.version === 'plan') { rebuildGeo(); syncAll(); } else notes();
+}
 const firstDay = () => Math.max(weather.from + 366, dayNumber(`${state.start}-01-01`));
-const slim = (s) => ({ nx: s.nx, ny: s.ny, dx: s.dx, z: s.z, inside: s.inside, cover: s.cover, thickness: s.thickness, kLoose: s.kLoose, kRock: s.kRock, sun: s.sun, springs: s.springs, design: s.design });
+const slim = (s) => ({ nx: s.nx, ny: s.ny, dx: s.dx, z: s.z, inside: s.inside, cover: s.cover, thickness: s.thickness, kLoose: s.kLoose, kRock: s.kRock, sun: s.sun, springs: s.springs, design: s.design, nest: s.nest });
 const slimWeather = (w) => ({ from: w.from, to: w.to, p: w.p, t: w.t, zp: w.zp, zt: w.zt, gradient: w.gradient });
 
 function begin(name, s) {
   runs[name]?.worker?.terminate();
   const from = firstDay(), total = run.to - from + 1;
   // As many states as fit into about 220 MB.
-  const every = Math.max(7, Math.ceil((total * site.nx * site.ny * (12 + LAYERS)) / 2.2e8));
+  const every = Math.max(7, Math.ceil((total * s.z.length * (s.nest ? 1 + s.nest.z.length / s.z.length : 1) * (22 + LAYERS)) / 3.2e8));
   const r = runs[name] = { site: s, from, every, total, frames: [], days: new Float32Array(total * C), flows: new Float32Array(total * s.springs.length), n: 0, done: 0, ready: false };
   const id = ticket;
   r.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -458,7 +473,7 @@ function begin(name, s) {
   r.worker.onmessage = ({ data }) => {
     if (id !== ticket || runs[name] !== r) return;
     if (data.type === 'error') { setStatus('ERROR · ' + data.message); return; }
-    if (data.type === 'end') { r.ready = true; r.done = 1; r.worker.terminate(); r.worker = null; maps = {}; if (!runs.now?.worker && !runs.plan?.worker) finished(); redraw(); return; }
+    if (data.type === 'end') { r.ready = true; r.done = 1; r.fine = data.fine; r.worker.terminate(); r.worker = null; maps = {}; if (!runs.now?.worker && !runs.plan?.worker) finished(); redraw(); return; }
     r.done = data.done;
     if (data.type === 'frame') {
       const f = data.frame;
@@ -537,6 +552,12 @@ const shownFrame = () => { const r = shownRun(); return r?.frames[Math.min(frame
 let pending = false;
 const redraw = () => { pending = true; };
 
+/** Upper storey and small cells of a version. */
+function storeys(s) {
+  const n = s.nx * s.ny, N = s.nest, H = new Float32Array(n + (N?.z.length ?? 0)); for (let c = 0; c < n; c++) H[c] = s.thickness[c] + state.weathered; if (N) for (let q = 0; q < N.z.length; q++) H[n + q] = N.thickness[q] + state.weathered;
+  let subs = null; if (N) { subs = new Map(); for (let q = 0; q < N.z.length; q++) subs.set(N.sx[q] + N.sy[q] * s.nx * N.q, n + q); }
+  return { H, subOf: (x, y) => (N ? subs.get(Math.floor(x / N.g) + Math.floor(y / N.g) * s.nx * N.q) ?? -1 : -1) };
+}
 /** Everything that depends on the terrain of the version shown. */
 function rebuildGeo() {
   const s = state.version === 'plan' && runs.plan ? runs.plan.site : site;
@@ -544,7 +565,7 @@ function rebuildGeo() {
   const T = traits(s), F = s.fine, valid = new Uint8Array(F.nx * F.ny);
   const cellOf = (c) => (((c % F.nx) / F.fold) | 0) + ((Math.floor(c / F.nx) / F.fold) | 0) * s.nx;
   for (let c = 0; c < valid.length; c++) valid[c] = s.inside[cellOf(c)];
-  geo = { site: s, traits: T, to: T.to, order: T.order, valid, cellOf, fl: null, weights: View.weights(F.nx, F.ny, F.fold, s.nx, s.inside), deep: new Float32Array(valid.length), rgb: new Float32Array(3 * s.nx * s.ny) };
+  geo = { site: s, traits: T, to: T.to, order: T.order, valid, cellOf, fl: null, weights: View.weights(F.nx, F.ny, F.fold, s.nx, s.inside), deep: new Float32Array(valid.length), rgb: new Float32Array(3 * s.nx * s.ny), ...storeys(s) };
   view.exaggeration = state.exaggeration;
   view.build({ nx: F.nx, ny: F.ny, dx: F.dx, z: F.raw ?? F.z, valid, fold: F.fold, springs: s.springs, drops: 6000 });
   if (town.xyz && town.site === site) view.setHouses(town.xyz);
@@ -554,7 +575,7 @@ function rebuildGeo() {
 }
 
 /** The works as shapes in the terrain. now: before the design has been calculated. */
-function showWorks(now = false) { const list = ops.filter((o) => o.points); view.setDetail(list.length && (now || state.version === 'plan') ? (base, grain) => shapes(list, base, grain) : null); }
+function showWorks(now = false) { view.close = nearby.site === site ? nearby.close : null; const list = ops.filter((o) => o.points); view.setDetail(list.length && (now || state.version === 'plan') ? (base, grain) => shapes(list, base, grain, true) : null); }
 
 // The ways of the water are calculated beside the model on a much finer grid.
 let flowWorker = null, flowJobs = new Map(), flowId = 0;
@@ -592,29 +613,43 @@ const GEO_RGB = Object.fromEntries(Object.entries(GEO_COLOUR).map(([k, v]) => [k
 
 /** Which states a difference map compares; null while one of them is missing. */
 function sides() {
-  const f = shownFrame(), K = state.compare; if (!f || !runs.now || (K !== 'time' && !runs.plan)) return null;
+  const f = shownFrame(), K = state.compare; if (!f || !runs.now || (!['time', 'usual'].includes(K) && !(runs.plan?.frames.length && (runs.plan.ready || runs.plan.frames.at(-1).day >= f.day)))) return null;
+  if (K === 'usual') { const r = shownRun(); return { A: r, a: [Math.max(r.from, f.day - 364), f.day], B: r, b: [r.from, Math.min(run.measured, r.from + r.n - 1)] }; }
   const half = { 0: 0, 1: 183, 10: 1826, 30: 5479 }[state.window], span = (day, r) => { if (!half) return [day, day]; let a = day - half, b = day + half; const end = r.from + r.n - 1; if (b > end) { a -= b - end; b = end; } if (a < r.from) { b = Math.min(end, b + r.from - a); a = r.from; } return [a, b]; };
   // «Today» is the end of the measured record: the last state, year or ten years.
   const today = half ? [Math.max(runs.now.from, run.measured - 2 * half), run.measured] : [run.measured, run.measured];
   const A = K === 'time' ? runs.now : runs.plan;
   return { A, a: span(f.day, A), B: runs.now, b: K === 'design' ? span(f.day, runs.now) : today };
 }
+/** Values of a map over a stretch of time, for the large cells and behind them the small ones below works. */
+function values(r, G, a, b) {
+  const s = r.site, M = MAPS[G], n = s.nx * s.ny, m = s.nest?.z.length ?? 0, x = r.storeys?.of === state.weathered ? r.storeys : (r.storeys = { ...storeys(s), of: state.weathered }), key = [G, a, b, r.n].join(), kept = (r.maps ??= new Map()).get(key); if (kept) return kept;
+  const cells = r.cells ??= Int32Array.from([...geo.order, ...Array.from({ length: m }, (_, q) => n + q)]), mean = (of) => meanMap(r.frames, of, a, b, cells, n + m); let out;
+  if (G === 'normal') { const all = values(r, 'recharge', r.from, Math.min(run.measured, r.from + r.n - 1)), now = values(r, 'recharge', a, b); out = now.map((v, c) => (all[c] > 60 ? Math.max(0, Math.min(400, (100 * v) / all[c])) : NaN)); }
+  else if (G === 'latency') { const h = mean((f, c) => f.hang[c]), l = latency(s, params(), h).years; out = new Float32Array(n + m); out.set(l.subarray(0, n)); for (let q = 0; q < m; q++) out[n + q] = l[s.nest.parent[q]]; }
+  else if (G === 'suit') { const d = mean((f, c) => 100 * firstWater(f, c, x.H)), w = mean((f, c) => f.run[c]), l = ranked(suitability(s, d, w, traits(s)), geo.order); out = new Float32Array(n + m); for (let c = 0; c < n; c++) out[c] = 100 * l[c]; for (let q = 0; q < m; q++) out[n + q] = out[s.nest.parent[q]]; }
+  else if (G === 'plain') { out = new Float32Array(n + m); out.set(s.z); if (m) out.set(s.nest.z, n); }
+  else if (G === 'cover') { out = new Float32Array(n + m); out.set(s.cover); if (m) out.set(s.nest.cover, n); }
+  else if (G === 'geology') out = new Float32Array(n + m);
+  else out = mean((f, c) => M.of(f, c, x));
+  if (r.maps.size > 24) r.maps.delete(r.maps.keys().next().value); r.maps.set(key, out); return out;
+}
+/** Days a map shows for a state. */
+const spanOf = (r, G, day) => (MAPS[G].year ? [Math.max(r.from, day - 364), day] : [day, day]);
 function difference() {
-  const S = sides(); if (!S) return null;
-  const key = [state.compare, state.measure, state.window, ...S.a, ...S.b, S.A.n, S.B.n].join(), M = MEASURES[state.measure];
+  const S = sides(), G = state.ground, M = MAPS[G]; if (!S) return null;
+  const key = [G, state.compare, state.window, ...S.a, ...S.b, S.A.n, S.B.n].join();
   if (maps.diffKey === key && maps.diffRuns === S.A) return maps.diff;
-  const n = site.nx * site.ny, cells = geo.order; let map;
-  if (M.of) { const a = meanMap(S.A.frames, state.measure, ...S.a, cells, n), b = meanMap(S.B.frames, state.measure, ...S.b, cells, n); map = a.map((v, c) => v - b[c]); }
-  else { map = new Float32Array(n); for (const c of cells) map[c] = S.A.site.z[c] - S.B.site.z[c]; }
+  const grow = ([a, b], r) => (M.year && b - a < 364 ? [Math.max(r.from, b - 364), b] : [a, b]), A = values(S.A, G, ...grow(S.a, S.A)), B = values(S.B, G, ...grow(S.b, S.B)), n = site.nx * site.ny, N = S.A.site.nest, map = new Float32Array(A.length);
+  for (const c of geo.order) map[c] = G === 'normal' && !(A[c] - B[c] === A[c] - B[c]) ? 0 : A[c] - B[c]; if (N) for (let q = 0; q < N.z.length; q++) map[n + q] = A[n + q] - (B.length > n ? B[n + q] : G === 'plain' ? A[n + q] - (view.detail?.at((N.sx[q] + 0.5) * N.g, (N.sy[q] + 0.5) * N.g)[0] ?? 0) : B[N.parent[q]]);
+  if (G === 'cover') for (let c = 0; c < map.length; c++) map[c] = map[c] ? 1 : 0;
   maps.diffKey = key; maps.diffRuns = S.A;
-  return (maps.diff = { map, ...summary(map, cells, M.scale / 30), S });
+  return (maps.diff = { map, ...summary(map, geo.order, (M.scale ?? 1) / 30), S });
 }
 
-let before = 'table'; // what the ground showed before the difference map
 function setMode(mode) {
-  if (state.ground !== 'diff') before = state.ground;
-  if (mode === 'diff') { if (!runs.plan && state.compare !== 'time') { if (ops.length) { setStatus('THE DESIGN IS STILL BEING CALCULATED'); } else state.compare = 'time'; } state.ground = 'diff'; state.version = state.compare === 'time' || !runs.plan ? 'now' : 'plan'; }
-  else { if (mode === 'plan' && !runs.plan) return; if (state.ground === 'diff') state.ground = before; state.version = mode; }
+  if (mode === 'diff') { if (!runs.plan && !['time', 'usual'].includes(state.compare)) { if (ops.length) setStatus('THE DESIGN IS STILL BEING CALCULATED'); else state.compare = 'usual'; } state.diff = true; state.version = ['time', 'usual'].includes(state.compare) || !runs.plan ? 'now' : 'plan'; }
+  else { if (mode === 'plan' && !runs.plan) return; state.diff = false; state.version = mode; }
   rebuildGeo(); syncAll();
 }
 const spanText = ([a, b]) => { const x = isoOf(a), y = isoOf(b); return b - a < 60 ? dateText(b) : `${x.slice(0, 7)} to ${y.slice(0, 7)}`; };
@@ -627,27 +662,33 @@ function ranked(v, cells) {
 }
 
 function groundColours(r, f) {
-  const s = geo.site, n = s.nx * s.ny, out = geo.rgb, t = [0, 0, 0], G = state.ground, set = (c, v) => { out[3 * c] = v[0]; out[3 * c + 1] = v[1]; out[3 * c + 2] = v[2]; };
-  const grey = COLOURS.land;
-  if (G === 'latency' && maps.latencyFrame !== f) { maps.latency = latency(s, params(), f.depth); maps.latencyFrame = f; }
-  if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), d = new Float32Array(n), m = r.frames.length; for (const q of r.frames) for (let c = 0; c < n; c++) { w[c] += q.run[c] / m; d[c] += q.depth[c] / m; } maps.suit = ranked(suitability(s, d, w, geo.traits), geo.order); }
-  const D = G === 'diff' ? difference() : null, M = MEASURES[state.measure];
+  const s = geo.site, n = s.nx * s.ny, out = geo.rgb, t = [0, 0, 0], G = state.ground, M = MAPS[G], set = (c, v) => { out[3 * c] = v[0]; out[3 * c + 1] = v[1]; out[3 * c + 2] = v[2]; }, grey = COLOURS.land;
+  const D = state.diff ? difference() : null, own = r.site === s, V = state.diff ? D?.map : M.kinds || G === 'plain' ? null : values(r, G, ...spanOf(r, G, f.day));
+  const shade = (v, o) => {
+    if (!(v === v)) { o[0] = grey[0]; o[1] = grey[1]; o[2] = grey[2]; return o; }
+    if (state.diff) { const m = Math.min(1, Math.sqrt(Math.abs(v) / (M.scale ?? 1))), k = v * (M.wet || 1) > 0 ? COLOURS.up : COLOURS.down; for (let a = 0; a < 3; a++) o[a] = grey[a] * (1 - m) + k[a] * m; }
+    else ramp(M.ramp, G === 'normal' ? v / 200 : G === 'suit' ? Math.pow(v / 100, 3) : M.at(v), o);
+    return o;
+  };
   for (const c of geo.order) {
-    if (G === 'table') ramp('depth', Math.sqrt(f.depth[c] / 100 / 60), t);
-    else if (G === 'soil') ramp('water', f.soil[c] / 255, t);
-    else if (G === 'stress') ramp('stress', f.stress[c] / 255, t);
-    else if (G === 'recharge') ramp('recharge', Math.sqrt(f.recharge[c] / 100 / 12), t);
-    else if (G === 'snow') ramp('snow', Math.sqrt(f.snow[c] / 500), t);
-    else if (G === 'latency') ramp('depth', (Math.log10(Math.max(0.1, maps.latency.years[c])) + 1) / 3, t);
-    else if (G === 'suit') { ramp('suit', Math.pow(maps.suit[c], 3), t); if (s.slide?.[c]) { set(c, COLOURS.slide); continue; } }
-    else if (G === 'diff') { const d = D ? D.map[c] : 0, m = Math.min(1, Math.sqrt(Math.abs(d) / M.scale)), k = d * (M.wet || 1) > 0 ? COLOURS.up : COLOURS.down; for (let a = 0; a < 3; a++) t[a] = grey[a] * (1 - m) + k[a] * m; }
-    else if (G === 'cover') { set(c, COVER_COLOUR[s.cover[c]]); continue; }
-    else if (G === 'geology') { set(c, GEO_RGB[s.looseName[c] ?? s.rockName[c]] ?? grey); continue; }
-    else { set(c, grey); continue; }
-    set(c, t);
+    if (V) { if (G === 'suit' && !state.diff && s.slide?.[c]) set(c, COLOURS.slide); else set(c, shade(V[c], t)); }
+    else if (state.diff) set(c, grey);
+    else if (G === 'cover') set(c, COVER_COLOUR[s.cover[c]]);
+    else if (G === 'geology') set(c, GEO_RGB[s.looseName[c] ?? s.rockName[c]] ?? grey);
+    else set(c, grey);
   }
-  if (state.snowy && G !== 'snow') for (const c of geo.order) { const k = 0.85 * Math.min(1, f.snow[c] / 60); for (let a = 0; a < 3; a++) out[3 * c + a] += k * (0.98 - out[3 * c + a]); }
-  const sharp = ['cover', 'geology'].includes(G), { at, w } = geo.weights, cellOf = geo.cellOf;
+  // Below works every small cell has its own colour; water taken up is known for every half metre.
+  const N = s.nest, F = N?.fine, fine = own && G === 'infil' && !state.diff && r.fine; view.nearColour = null;
+  if (N && V && V.length > n) view.nearColour = (x, y, o) => {
+    if (fine) { const i = Math.floor(x / F.h) - F.x0, j = Math.floor(y / F.h) - F.y0, q = i + j * F.nx; if (i >= 0 && j >= 0 && i < F.nx && j < F.ny && F.sub[q] >= 0) { shade(fine[q], o); return true; } }
+    const q = geo.subOf(x, y); if (q < 0) return false; shade(V[q], o); return true;
+  };
+  const white = (o, mm) => { const k = 0.85 * Math.min(1, mm / 60); for (let a = 0; a < 3; a++) o[a] += k * (0.98 - o[a]); };
+  if (state.snowy && G !== 'snow' && !state.diff) { for (const c of geo.order) { const q = [out[3 * c], out[3 * c + 1], out[3 * c + 2]]; white(q, f.snow[c]); set(c, q); } const under = view.nearColour; if (under) view.nearColour = (x, y, o) => { if (!under(x, y, o)) return false; white(o, f.snow[geo.subOf(x, y)] ?? 0); return true; }; }
+  // Only the ground that drains to a chosen spring feeds it.
+  const L = G === 'feed' && !state.diff ? geo.feed : null, fed = L && ((x, y) => L.label[Math.floor((x / (s.nx * s.dx)) * L.nx) + Math.floor((y / (s.ny * s.dx)) * L.ny) * L.nx] >= 0);
+  if (fed && view.nearColour) { const under = view.nearColour; view.nearColour = (x, y, o) => { if (!under(x, y, o)) return false; if (!fed(x, y)) { o[0] = grey[0]; o[1] = grey[1]; o[2] = grey[2]; } return true; }; }
+  const sharp = !state.diff && ['cover', 'geology'].includes(G), F2 = s.fine, { at, w } = geo.weights, cellOf = geo.cellOf;
   let kinds = null;
   if (sharp && maps.kindsOf !== G) { // smooth borders between the classes
     const names = [...new Set(s.looseName.map((v, c) => v ?? s.rockName[c]))], label = Int32Array.from({ length: n }, (_, c) => (!s.inside[c] ? -1 : G === 'cover' ? s.cover[c] : names.indexOf(s.looseName[c] ?? s.rockName[c])));
@@ -655,6 +696,7 @@ function groundColours(r, f) {
   }
   if (sharp && !state.snowy) kinds = maps.kinds;
   return (c, o) => {
+    if (fed && !fed(((c % F2.nx) + 0.5) * F2.dx, (Math.floor(c / F2.nx) + 0.5) * F2.dx)) { o[0] = grey[0]; o[1] = grey[1]; o[2] = grey[2]; return; }
     if (kinds && kinds.fine[c] >= 0) { const k = kinds.colour.get(kinds.fine[c]); o[0] = k[0]; o[1] = k[1]; o[2] = k[2]; return; }
     if (sharp) { const q = 3 * cellOf(c); o[0] = out[q]; o[1] = out[q + 1]; o[2] = out[q + 2]; return; }
     o[0] = o[1] = o[2] = 0;
@@ -664,7 +706,7 @@ function groundColours(r, f) {
 
 /** Watersheds as a picture on the ground, with their borders and the ways of the water. */
 let overlayKey = '', overlayAt = 0, picture = null, asking = null;
-const headOf = (f) => { const s = geo.site, h = new Float64Array(s.z.length); for (let c = 0; c < h.length; c++) h[c] = s.z[c] - f.depth[c] / 100; return h; };
+const headOf = (f) => { const s = geo.site, h = new Float64Array(s.z.length); for (let c = 0; c < h.length; c++) h[c] = s.z[c] - geo.H[c] + f.hang[c] / 100; return h; };
 /** Springs that draw groundwater now. Those that are not chosen take theirs away without a colour. */
 function sinks(f, flow, on) { const s = geo.site, mine = new Set(on); return s.springs.flatMap((q, i) => ((flow[i] ?? 0) > 0.05 ? [{ x: q.e - s.E, y: q.n - s.N, id: mine.has(i) ? i : -1 }] : [])); }
 const inSight = (l) => { const F = geo.site.fine, ok = (x, y) => { const a = Math.floor(x / F.dx), b = Math.floor(y / F.dx); return a >= 0 && b >= 0 && a < F.nx && b < F.ny && !!view.valid[a + b * F.nx]; }, out = []; for (let i = 0; i < l.length; i += 4) if (ok(l[i], l[i + 1]) && ok(l[i + 2], l[i + 3])) out.push(l[i], l[i + 1], l[i + 2], l[i + 3]); return out; };
@@ -672,7 +714,7 @@ const inSight = (l) => { const F = geo.site.fine, ok = (x, y) => { const a = Mat
 function compose(layers) {
   const F = geo.fl?.flow; if (!F || !layers.length) { view.setOverlay(null); return; }
   const n = F.nx * F.ny; if (picture?.length !== 4 * n) picture = new Uint8Array(4 * n);
-  const strong = state.ground === 'plain' ? 200 : 165, land = COLOURS.land.map((v) => v * 255);
+  const strong = state.ground === 'plain' && !state.diff ? 200 : 58, land = COLOURS.land.map((v) => v * 255);
   for (let c = 0; c < n; c++) { const o = 4 * c; picture[o] = land[0]; picture[o + 1] = land[1]; picture[o + 2] = land[2]; picture[o + 3] = 0; }
   for (const { label, nx, ny, colour } of layers) {
     const seen = new Map(), same = nx === F.nx;
@@ -682,8 +724,8 @@ function compose(layers) {
 }
 function areas(r, f, flow) {
   const s = geo.site, fl = geo.fl; if (!fl) return;
-  const on = picked(s), mode = state.sheds === 'none' ? 'none' : chosen && masks ? 'chosen' : state.sheds, under = state.shedKind === 'under' && mode !== 'all', moving = under || mode === 'chosen';
-  const key = [mode, state.shedKind, state.minArea, state.fills, state.borders, state.ways, state.ground === 'plain', chosen?.cell, chosen?.kind, chosen?.x, on.length, on[0], state.version, state.cut, state.exaggeration, moving ? r.site === s : '', moving ? f.day : ''].join();
+  const on = picked(s), mode = state.sheds === 'none' ? 'none' : chosen && masks ? 'chosen' : state.sheds, under = state.shedKind === 'under' && mode !== 'all', moving = under || mode === 'chosen' || state.ground === 'feed';
+  const key = [mode, state.shedKind, state.minArea, state.fills, state.borders, state.ways, state.ground === 'plain', state.ground === 'feed', state.diff, chosen?.cell, chosen?.kind, chosen?.x, on.length, on[0], state.version, state.cut, state.exaggeration, moving ? r.site === s : '', moving ? f.day : ''].join();
   // The border of a groundwater catchment moves slowly: now and then is enough while playing.
   if (key === overlayKey || asking || (playing && !film && overlayKey && performance.now() - overlayAt < 600)) return;
   overlayKey = key; overlayAt = performance.now();
@@ -697,12 +739,12 @@ function areas(r, f, flow) {
   const top = surface ? [{ ...surface, nx: F.nx, ny: F.ny }] : [], edge = surface ? metres(borders(surface.label, F.nx, F.ny), F.dx) : [];
   way(f, flow);
   if (!moving) { show(top, edge, fl.lines, COLOURS.way); return; }
-  const list = mode === 'chosen' ? (chosen.kind === 'spring' ? [chosen.index] : []) : mode === 'springs' ? on : [];
+  const list = mode === 'chosen' ? (chosen.kind === 'spring' ? [chosen.index] : []) : mode === 'springs' || state.ground === 'feed' ? on : [];
   asking = askFlow({ type: 'under', head: headOf(f), inside: s.inside, nx: s.nx, ny: s.ny, dx: s.dx, sources: sinks(f, flow, list), fold: Math.max(1, Math.min(5, Math.round(s.dx / 8))), gap: Math.max(1.3 * s.dx, (Math.max(s.nx, s.ny) * s.dx) / 64) }).then((u) => {
-    asking = null; if (geo !== g) return; if (overlayKey !== key) { redraw(); return; }
+    asking = null; if (geo !== g) return; geo.feed = u.under; if (overlayKey !== key) { redraw(); return; }
     const below = { ...u.under, colour: mode === 'chosen' ? () => COLOURS.under : colour };
     if (mode === 'chosen' && masks) { masks.under = chosen.kind === 'spring' ? u.under : null; describe(); legendKey = ''; }
-    show([...(list.length ? [below] : []), ...top], [...(list.length ? metres(u.borders, u.under.dx) : []), ...edge], under ? u.lines : fl.lines, under ? COLOURS.groundWay : COLOURS.way); redraw();
+    const seen = list.length && mode !== 'none' && (under || mode === 'chosen'); show([...(seen ? [below] : []), ...top], [...(seen ? metres(u.borders, u.under.dx) : []), ...edge], under ? u.lines : fl.lines, under ? COLOURS.groundWay : COLOURS.way); redraw();
   }).catch((e) => { asking = null; console.warn(e); });
 }
 /** Where the water of the clicked point goes, on the surface and in the ground. */
@@ -713,10 +755,10 @@ function way(f, flow) {
     const S = sinks(f, flow, []), p = groundPath(headOf(f), s.inside, s.nx, s.ny, s.dx, chosen.x, chosen.y, S.map((q) => [q.x, q.y])), e = p.at(-1);
     let best = -1, d = 0.75 * s.dx; s.springs.forEach((q, i) => { const k = Math.hypot(q.e - s.E - e[0], q.n - s.N - e[1]); if ((flow[i] ?? 0) > 0.05 && k < d) { d = k; best = i; } });
     chosen.end = best >= 0 ? (s.springs[best].kind === 'ditch' ? 'THE DITCH' : springName(best)) : insideAt(e[0] + (e[0] - (p.at(-6) ?? e)[0]), e[1] + (e[1] - (p.at(-6) ?? e)[1])) ? 'A STREAM OR WET HOLLOW' : 'THE EDGE OF THE MODEL';
-    if (p.length > 3) list.push({ points: p, colour: COLOURS.ground, dashed: true });
+    if (p.length > 3) list.push({ points: p, colour: COLOURS.ground, dotted: true });
   }
   if (chosen.kind === 'point' || !s.springs[chosen.index]?.captured) list.push({ points: wayDown(F, chosen.fine), colour: COLOURS.run });
-  view.setPath(list, 0.0052 * Math.max(s.nx, s.ny) * s.dx); describe();
+  view.setPath(list, 0.0028 * Math.max(s.nx, s.ny) * s.dx); describe();
 }
 
 function flowsAt(r, f) { // mean of the days of a state
@@ -730,13 +772,13 @@ function paint() {
   if (!r || !f || !geo) return;
   if (state.version === 'plan' && geo.site !== runs.plan?.site) rebuildGeo();
   const s = geo.site, { at, w } = geo.weights, deep = geo.deep;
-  if (state.table) for (let c = 0; c < deep.length; c++) { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; deep[c] = v / 100; }
+  if (state.table) for (let c = 0; c < deep.length; c++) { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * firstWater(f, at[e], geo.H); deep[c] = v; }
   const flow = flowsAt(r, f), big = Math.max(20, ...flow), on = new Set(picked(s));
   areas(r, f, flow);
-  view.update({ colour: groundColours(r, f), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
+  const colour = groundColours(r, f); view.update({ colour, near: view.nearColour, depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
   const crowd = Math.max(0.45, Math.min(1, Math.sqrt(26 / Math.max(1, on.size)))); // many springs, small symbols
   view.setSymbols(view.dots, s.springs.map((q, i) => {
-    const runs_ = (flow[i] ?? 0) > 0.5, mine = on.has(i), show = q.kind !== 'ditch' && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
+    const runs_ = (flow[i] ?? 0) > 0.5, mine = on.has(i), show = !q.kind && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
     return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? (17 + 13 * Math.sqrt((flow[i] ?? 0) / big)) * crowd : 7.5) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
   }));
   let most = 1; for (const c of geo.order) if (f.run[c] > most) most = f.run[c];
@@ -746,8 +788,8 @@ function paint() {
   if (state.cut && sec.moved) { sec.moved = false; cut(); }
   if (drops.frame !== f) { drops.frame = f; drops.head = null; }
   const lined = state.secLine && !film; view.sectionLine.visible = lined; if (lined) view.drape(view.sectionLine, sectionLine());
-  const [P, Q] = sectionLine(), handle = (p) => ({ x: p[0], y: p[1], size: 15, kind: SYMBOL.handle, colour: COLOURS.ink });
-  view.setSymbols(view.marks, [...(lined && !tool ? [handle(P), { ...handle([(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]), size: 20 }, handle(Q)] : []), ...(chosen?.kind === 'point' && !film ? [{ x: chosen.x, y: chosen.y, size: 22, kind: SYMBOL.mark, colour: COLOURS.dry }] : [])]);
+  const [P, Q] = sectionLine(), hot = lined && !tool && (sec.hot || grip), handle = (p) => ({ x: p[0], y: p[1], size: 15, kind: SYMBOL.handle, colour: COLOURS.ink });
+  view.setSymbols(view.marks, hot ? [handle(P), { ...handle([(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]), size: 20 }, handle(Q)] : []); // handles only while the pointer is on the line
   document.body.classList.remove('bare'); labels(); compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
 }
 
@@ -761,7 +803,7 @@ function moveDrops(now, dt = Math.min(0.06, (now - last) / 1000)) {
   if (!drops.head) {
     drops.level = headOf(f); drops.head = slopeOf(drops.level, nx, ny, dx); drops.wet = []; drops.exit = new Uint8Array(s.z.length);
     if (W) for (let k = 0; k < W.x.length; k++) if (W.next[k] >= 0 && f.run[geo.fl.from[k]] * geo.fl.part[k] > 0.05 * (dx / 50)) drops.wet.push(k);
-    for (const q of s.springs) if (f.depth[q.cell] / 100 <= q.depth + 0.3) drops.exit[q.cell] = 1;
+    for (const q of s.springs) if (q.cell < s.z.length && f.hang[q.cell] > 5) drops.exit[q.cell] = 1;
   }
   const seen = (x, y) => { const i = Math.floor(x / view.dx), j = Math.floor(y / view.dx); return i >= 0 && j >= 0 && i < view.nx && j < view.ny && !!view.valid[i + j * view.nx]; }; let o = 0;
   // On the surface: along the streams.
@@ -836,8 +878,9 @@ function profile(f, count, ends = sectionLine()) {
     let sum = 0;
     for (const [a, b, m] of [[i, j, (1 - p) * (1 - k)], [i + 1, j, p * (1 - k)], [i, j + 1, (1 - p) * k], [i + 1, j + 1, p * k]]) { const c = a + b * s.nx; if (a >= 0 && b >= 0 && a < s.nx && b < s.ny && s.inside[c] && m > 0) { C4.push([c, m]); sum += m; } }
     if (!sum) { col.push(null); continue; }
-    const base = view.heightAt(x, y, raw), [dz, kind] = works ? works.at(x, y) : [0, 0], mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
-    col.push({ base, z: base + dz, kind, C4, sum, depth: mix((c) => f.depth[c] / 100), snow: mix((c) => f.snow[c]), loose: mix((c) => s.thickness[c]) });
+    const sub = geo.subOf(x, y), have = sub >= 0 && f.depth.length > sub; if (have) { C4.length = 0; C4.push([sub, 1]); sum = 1; }
+    const base = works ? view.nearAt(x, y) : view.heightAt(x, y, raw), [dz, kind] = works ? works.at(x, y) : [0, 0], mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
+    col.push({ base, z: base + dz, kind, C4, sum, depth: mix((c) => f.depth[c] / 100), hang: mix((c) => f.hang[c] / 100), H: mix((c) => geo.H[c]), snow: mix((c) => f.snow[c]), loose: mix((c) => geo.H[c]) - state.weathered });
   }
   return col;
 }
@@ -887,12 +930,12 @@ function drawSection(r, f) {
   const rgb = [], W = Math.min(devicePixelRatio, 2), edge = (q) => Math.round(X(q) * W) / W; // whole pixels, so that no seams show
   for (let q = 0; q <= n; q++) {
     const c = col[q]; if (!c) continue;
-    const x0 = edge(q - 0.5), wide = edge(q + 0.5) - x0, y0 = Y(c.base), t0 = top(c), water = Math.min(DEPTH, c.depth);
+    const x0 = edge(q - 0.5), wide = edge(q + 0.5) - x0, y0 = Y(c.base), t0 = top(c);
     for (let l = 0; l < LAYERS; l++) {
       const t = c.C4.reduce((a, [e, m]) => a + m * f.sat[e * LAYERS + l], 0) / c.sum / 255, a = l ? Math.max(t0, y0 + D(EDGES[l])) : t0, b = y0 + D(EDGES[l + 1]); if (b <= a) continue;
-      ramp('water', EDGES[l] >= c.depth ? 1 : 0.82 * t, rgb); g.fillStyle = css(rgb); g.fillRect(x0, a, wide, b - a + 0.5);
+      ramp('water', t, rgb); g.fillStyle = css(rgb); g.fillRect(x0, a, wide, b - a + 0.5);
     }
-    if (c.depth < DEPTH) { g.fillStyle = css(ramp('water', 1)); const y = Math.max(t0, y0 + D(water)); g.fillRect(x0, y, wide, y0 + D(DEPTH) - y); }
+    if (c.hang > 0.1) { g.fillStyle = css(ramp('water', 0.86)); const y = Math.max(t0, y0 + D(Math.max(0, c.H - c.hang))); g.fillRect(x0, y, wide, Math.max(2, y0 + D(c.H) - y)); } // water that hangs in the upper storey
     if ((c.kind & 15) === KIND.water) { g.fillStyle = css(COLOURS.pond); g.fillRect(x0, t0, wide, Math.max(3, 0.6 * (c.base - c.z) * big)); }
     if (c.snow > 5) { g.fillStyle = '#fdfdfb'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(x0, t0 - t, wide, t); }
   }
@@ -902,7 +945,7 @@ function drawSection(r, f) {
   g.clip(); g.beginPath(); for (let x = L0 - h; x < R0; x += 7) { g.moveTo(x, h); g.lineTo(x + h, 0); } g.strokeStyle = 'rgba(58,56,50,.20)'; g.lineWidth = 0.8; g.stroke(); g.restore();
   const path = (fn) => { g.beginPath(); let pen = false; col.forEach((c, q) => { if (!c) { pen = false; return; } const y = fn(c); if (pen) g.lineTo(X(q), y); else g.moveTo(X(q), y); pen = true; }); };
   path((c) => Y(c.base) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(120,84,48,.8)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
-  path((c) => Math.max(top(c), Y(c.base) + D(Math.min(DEPTH, c.depth)))); g.strokeStyle = '#2b557a'; g.lineWidth = 1.8; g.stroke();
+  path((c) => Y(c.base) + D(Math.min(DEPTH, c.depth))); g.strokeStyle = '#2b557a'; g.lineWidth = 1.6; g.setLineDash([7, 3]); g.stroke(); g.setLineDash([]);
   if (view.detail) { path((c) => Y(c.base)); g.setLineDash([2, 3]); g.strokeStyle = ink; g.lineWidth = 0.8; g.stroke(); g.setLineDash([]); }
   path(top); g.strokeStyle = strong; g.lineWidth = 1.5; g.stroke();
   g.font = '500 9px ' + FONT; g.textBaseline = 'middle';
@@ -932,13 +975,14 @@ function drawSection(r, f) {
   for (let z = Math.ceil(lo / step) * step; z <= hi; z += step) { const y = Y(z); if (y < T0) break; g.fillStyle = faint; g.fillRect(L0, y, R0 - L0, 1); g.fillStyle = ink; g.fillText(fmt(z), L0 - 7, y); }
   // Scale of the stretched depth, hanging from the first column.
   const c0 = col.find(Boolean), q0 = col.indexOf(c0); g.textAlign = 'left';
-  for (const d of [2, 10, 40, 90]) { const y = Y(c0.base) + D(d); g.fillStyle = '#34363a'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, Math.min(y, B0 - 5)); }
+  for (const d of [2, 10, 50, 200]) { const y = Y(c0.base) + D(d); g.fillStyle = '#34363a'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, Math.min(y, B0 - 5)); }
   // Names of what lies in the ground, where there is room for them.
   const word = (text, q, fn, colour) => { const c = col[Math.round(q * n)]; if (!c) return; const [a, b] = fn(c); if (b - a < 12) return; const y = (a + b) / 2; g.textAlign = 'center'; g.fillStyle = colour; g.fillText(text, X(Math.round(q * n)), y); };
-  word('LOOSE GROUND', 0.80, (c) => [Y(c.base), Y(c.base) + D(Math.min(DEPTH, c.loose))], '#6d4f30'); word('ROCK', 0.80, (c) => [Y(c.base) + D(Math.min(DEPTH, c.loose)), Y(c.base) + D(DEPTH)], '#34363a');
-  word('WATER TABLE', 0.62, (c) => { const y = Y(c.base) + D(Math.min(DEPTH, c.depth)); return c.depth < DEPTH ? [y, y + 17] : [0, 0]; }, '#1f4566');
+  word('LOOSE GROUND', 0.80, (c) => [Y(c.base), Y(c.base) + D(c.loose)], '#6d4f30'); word('JOINTED ROCK', 0.42, (c) => [Y(c.base) + D(c.loose), Y(c.base) + D(c.H)], '#3d4a50'); word('ROCK', 0.80, (c) => [Y(c.base) + D(c.H), Y(c.base) + D(DEPTH)], '#34363a');
+  word('WATER IN THE UPPER STOREY', 0.28, (c) => (c.hang > 0.1 ? [Y(c.base) + D(c.H) + 1, Y(c.base) + D(c.H) + 14] : [0, 0]), '#2f628c');
+  word('WATER TABLE IN THE ROCK', 0.60, (c) => { const y = Y(c.base) + D(Math.min(DEPTH, c.depth)); return c.depth < DEPTH ? [y, y + 17] : [0, 0]; }, '#1f4566');
   g.fillStyle = strong; g.textAlign = 'left';
-  g.fillText(`SECTION ${compass(state.azimuth + 180)}–${compass(state.azimuth)} · ${fmt(len)} m · HEIGHTS IN m.ü.M. ×${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED, 90 m`, 10, 13);
+  g.fillText(`SECTION ${compass(state.azimuth + 180)}–${compass(state.azimuth)} · ${fmt(len)} m · HEIGHTS IN m.ü.M. ×${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED, 200 m`, 10, 13);
   g.textAlign = 'center'; g.fillStyle = ink; for (let q = 0; q <= 4; q++) g.fillText(fmt(full * u0 + (len * q) / 4) + (q === 4 ? ' m' : ''), Math.min(R0 - 16, X((q * n) / 4)), h - 8);
 }
 
@@ -1065,9 +1109,11 @@ function answer() {
 }
 
 function compareNote() {
-  for (const k of ['now', 'plan', 'diff']) { const b = $('mode_' + k); b.classList.toggle('active', k === 'diff' ? state.ground === 'diff' : state.ground !== 'diff' && state.version === k); b.disabled = k === 'plan' && !runs.plan; }
-  if (state.ground !== 'diff') { $('compareNote').textContent = 'Choose what to compare, or press DIFFERENCE above the model.'; return; }
-  const D = difference(), M = MEASURES[state.measure];
+  for (const k of ['now', 'plan', 'diff']) { const b = $('mode_' + k); b.classList.toggle('active', k === 'diff' ? state.diff : !state.diff && state.version === k); b.disabled = k === 'plan' && !runs.plan; }
+  $('compareWhat').textContent = `OF: ${MAPS[state.ground].label}. Change it under 2.1, GROUND SHOWS.`;
+  if (!state.diff) { $('compareNote').textContent = 'Choose what to compare, or press DIFFERENCE above the model.'; return; }
+  const D = difference(), M = MAPS[state.ground]; if (state.ground === 'geology') { $('compareNote').textContent = 'The geology is the same in every version and at every date.'; return; }
+  if (state.ground === 'cover' && D) { $('compareNote').textContent = `Land cover changed on ${Math.round(1000 * D.up) / 10} % of the area.`; return; }
   if (!D) { $('compareNote').textContent = 'Draw a design first, or compare the shown date with today.'; return; }
   const [x, y] = M.wet < 0 ? ['more', 'less'] : ['higher', 'lower'], S = D.S;
   $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (state.compare !== 'design' && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a year under 2.2 and move the timeline.' : '');
@@ -1095,20 +1141,15 @@ function futureTable() {
 
 let legendKey = '';
 function legends() {
-  const key = [state.ground, state.measure, state.compare, state.sheds, state.shedKind, state.fills, state.borders, !!masks, state.dots, state.others, state.dryOnes, state.faces, state.showSection, state.contourLines, view.contourStep, state.ways, chosen?.kind, state.houses].join(); if (key === legendKey) return; legendKey = key;
+  const key = [state.ground, state.diff, state.compare, state.sheds, state.shedKind, state.fills, state.borders, !!masks, state.dots, state.others, state.dryOnes, state.faces, state.showSection, state.contourLines, view.contourStep, state.ways, chosen?.kind, state.houses].join(); if (key === legendKey) return; legendKey = key;
   const box = (name, bar, a, b, c) => { const l = el('div', { className: 'overlay-box legend' }, el('div', { textContent: name })), s = el('div', { className: 'legend-bar' }); s.style.background = bar; l.append(s, el('div', { className: 'color-legend-scale' }, el('span', { textContent: a }), el('span', { textContent: b }), el('span', { textContent: c }))); return l; };
   const keys = (items) => { const l = el('div', { className: 'overlay-box legend' }); items.forEach(([c, t]) => { const i = el('i'); i.style.background = c; l.append(el('div', { className: 'legend-key' }, i, t)); }); return l; };
   const G = state.ground, out = [], grad = (...c) => `linear-gradient(90deg, ${c.join(', ')})`;
-  if (G === 'table') out.push(box('DEPTH TO WATER TABLE m', rampCss('depth'), 0, 15, 60));
-  if (G === 'soil') out.push(box('SOIL MOISTURE', rampCss('water'), 'DRY', '', 'FULL'));
-  if (G === 'stress') out.push(box('PLANTS LACK WATER', rampCss('stress'), 'NOTHING', '', 'ALL'));
-  if (G === 'recharge') out.push(box('REACHING THE WATER TABLE mm/DAY', rampCss('recharge'), 0, 3, 12));
-  if (G === 'snow') out.push(box('SNOW, AS WATER mm', rampCss('snow'), 0, 125, 500));
-  if (G === 'latency') out.push(box('YEARS UNTIL IT COMES OUT', rampCss('depth'), '0.1', '3', '100'));
-  if (G === 'suit') out.push(box('HOLDING WATER HELPS', rampCss('suit'), 'LITTLE', '', 'MOST'), keys([[css(COLOURS.slide), 'MAPPED SLIDE: NO ADDED WATER']]));
-  if (G === 'diff') { const M = MEASURES[state.measure], l = css(COLOURS.down), h = css(COLOURS.up), flip = M.wet < 0; out.push(box(`${M.label}, ${{ design: 'DESIGN − AS IT IS', time: 'SHOWN DATE − TODAY', both: 'DESIGN THEN − TODAY' }[state.compare]}`, grad(flip ? h : l, css(COLOURS.land), flip ? l : h), `−${M.scale} ${M.unit}`, 0, `+${M.scale} ${M.unit}`)); }
-  if (G === 'cover') out.push(keys(COVERS.map((c, i) => [css(COVER_COLOUR[i]), c.name.toUpperCase()])));
-  if (G === 'geology') { const names = [...new Set(geo.order.length ? Array.from(geo.order, (c) => geo.site.looseName[c] ?? geo.site.rockName[c]) : [])].slice(0, 12); out.push(keys(names.map((k) => [GEO_COLOUR[k] ?? '#777', k.toUpperCase()]))); }
+  const M = MAPS[G];
+  if (state.diff) { const l = css(COLOURS.down), h = css(COLOURS.up), flip = M.wet < 0, what = { design: 'DESIGN − AS IT IS', time: 'SHOWN DATE − TODAY', both: 'DESIGN THEN − TODAY', usual: '12 MONTHS − MEAN OF ALL YEARS' }[state.compare]; out.push(G === 'cover' ? keys([[h, 'CHANGED LAND COVER']]) : G === 'geology' ? keys([[css(COLOURS.land), 'GEOLOGY DOES NOT CHANGE']]) : box(`${G === 'plain' ? 'TERRAIN HEIGHT' : M.label}, ${what}`, grad(flip ? h : l, css(COLOURS.land), flip ? l : h), `−${M.scale} ${M.unit}`, 0, `+${M.scale} ${M.unit}`)); }
+  else if (M.ramp) out.push(...(G === 'normal' ? [keys([[css(COLOURS.land), 'GROUNDWATER COMES OUT HERE']])] : []),box(`${M.label}${['%', 'points'].includes(M.unit) ? '' : ' ' + M.unit}`, rampCss(M.ramp), ...M.marks), ...(G === 'suit' ? [keys([[css(COLOURS.slide), 'MAPPED SLIDE: NO ADDED WATER']])] : []));
+  if (!state.diff && G === 'cover') out.push(keys(COVERS.map((c, i) => [css(COVER_COLOUR[i]), c.name.toUpperCase()])));
+  if (!state.diff && G === 'geology') { const names = [...new Set(geo.order.length ? Array.from(geo.order, (c) => geo.site.looseName[c] ?? geo.site.rockName[c]) : [])].slice(0, 12); out.push(keys(names.map((k) => [GEO_COLOUR[k] ?? '#777', k.toUpperCase()]))); }
   const list = [], many = `linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`;
   if ((state.fills || state.borders) && state.sheds !== 'none') list.push(...(state.sheds === 'all' ? [[many, `WATERSHEDS OVER ${fmt(state.minArea)} km²`]] : masks ? [[css(COLOURS.surface), 'WATERSHED ON SURFACE'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FROM HERE']] : [])] : [[many, state.shedKind === 'under' ? 'GROUND FEEDING A SPRING' : 'WATERSHED OF A SPRING']]));
   if (state.ways) { const g = state.shedKind === 'under' && state.sheds !== 'all'; list.push([css(g ? COLOURS.groundWay : COLOURS.way), g ? 'WAY OF THE GROUNDWATER' : 'WAY OF THE SURFACE WATER']); }
@@ -1116,7 +1157,7 @@ function legends() {
   if (state.dots || state.others) list.push([css(COLOURS.spring), 'SPRING, RING: CAPTURED'], ...(state.dryOnes ? [[css(COLOURS.dry), 'DRY SPRING']] : []));
   if (state.contourLines && view.contourStep) list.push([css(COLOURS.contour), `CONTOUR LINES ${view.contourStep} m`]);
   if (list.length) out.push(keys(list));
-  if (state.showSection || state.faces) out.push(box('WATER IN THE PORES, SECTION', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
+  if (state.showSection || state.faces) out.push(box('SECTION: WATER, LITRES PER m³', rampCss('water'), 0, 125, 250));
   $('legends').replaceChildren(...out);
 }
 
@@ -1150,6 +1191,7 @@ function notes() {
   show('aheadYears', ahead); show('climate', ahead); for (const k of ['warming', 'summerWarming', 'summer', 'winter']) show(k, ahead && state.climate !== 'now');
   $('climateNote').textContent = !ahead ? '' : `Repeats the hydrological year ${run?.like ?? ''}.` + (state.climate !== 'now' ? ' Warming from Climate CH2025 against 1991–2020, less what the year already had. The change of rain is an assumption.' : '');
   show('minArea', state.sheds === 'all'); show('shedKind', state.sheds !== 'all'); show('summer', ahead && state.climate !== 'now');
+  $('groundHow').textContent = HOW.ground[state.ground]; $('chartHow').textContent = HOW.chart[state.chart]; $('shedsHow').textContent = HOW.sheds[state.sheds] + (state.sheds === 'springs' ? ' ' + HOW.shedKind[state.shedKind] : '');
   const T = WORKS[tool]; for (const k of ['depth', 'spacing', 'height', 'cover']) show(k, !!T?.fields.includes(k));
   $('toolNote').textContent = T ? T.hint : 'Choose a tool, then draw in the model.';
   const o = { rule: state.rule, low: state.low, high: state.high, spare: state.spare }, cells = ruleCells(site, o, (site.traits ??= traits(site)));
@@ -1158,7 +1200,7 @@ function notes() {
   $('undoButton').disabled = $('clearButton').disabled = !ops.length; $('variantButton').disabled = !runs.now?.ready || (ops.length && !runs.plan?.ready);
   $('suitButton').classList.toggle('active', state.ground === 'suit');
   const slides = ops.filter((w) => w.points && ['basin', 'swales', 'pond', 'terraces'].includes(w.type) && w.points.some(([x, y2]) => site.slide?.[Math.floor(x / site.dx) + Math.floor(y2 / site.dx) * site.nx]));
-  $('designNote').textContent = slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist.' : ops.length ? 'Compare in the chart, or press DIFFERENCE above the model.' : '';
+  $('designNote').textContent = slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist.' : ops.length ? (runs.plan?.site.nest ? `Calculated on a terrain with a point every ${fmt(runs.plan.site.nest.h)} m${nearby.close ? ' (swissALTI3D 0.5 m)' : ''}, soil and groundwater below it in cells of ${fmt(runs.plan.site.nest.g)} m. ` : ops.some((w) => w.type !== 'rule') && runs.plan ? 'The works cover too much land for the fine grid and are added to the large cells. ' : '') + 'Compare in the chart, or press DIFFERENCE above the model.' : '';
   const [E, N] = shift(); $('coordNote').textContent = state.coords === 'local' || s.invented ? 'Metres from the south-west corner, Z up.' : `E and N in the Swiss grid${state.coords === 'shifted' ? `, minus ${E} / ${N}` : ''}. Heights in m.ü.M.`;
   fields.pick.select.options[1].hidden = state.place !== 'feldis' && !groupSprings().length;
   const clear = state.filmBack === 'transparent'; show('alpha', clear); show('ink', clear); show('imageInk', state.imageBack === 'transparent');
@@ -1179,11 +1221,11 @@ function figures(r) {
 /** Difference map as grid for GIS, and as a flat picture with north up. */
 function exportDifference() {
   setMode('diff'); const D = difference(); if (!D) { setStatus('NOTHING TO COMPARE YET'); return; }
-  save(new Blob([ascGrid(D.map, site)], { type: 'text/plain' }), `groundwater-${state.place}-difference-${state.compare}-${state.measure}-${isoOf(D.S.a[1])}.asc`);
+  save(new Blob([ascGrid(D.map, site)], { type: 'text/plain' }), `groundwater-${state.place}-difference-${state.compare}-${state.ground}-${isoOf(D.S.a[1])}.asc`);
 }
 async function mapImage() {
   setMode('diff'); const D = difference(); if (!D) { setStatus('NOTHING TO COMPARE YET'); return; }
-  const k = Math.max(1, Math.ceil(1600 / Math.max(site.nx, site.ny))), W = site.nx * k, H = site.ny * k, c = el('canvas', { width: W, height: H + 74 }), g = c.getContext('2d'), M = MEASURES[state.measure], t = document.createElement('canvas');
+  const k = Math.max(1, Math.ceil(1600 / Math.max(site.nx, site.ny))), W = site.nx * k, H = site.ny * k, c = el('canvas', { width: W, height: H + 74 }), g = c.getContext('2d'), M = MAPS[state.ground], t = document.createElement('canvas');
   t.width = site.nx; t.height = site.ny; const q = t.getContext('2d'), im = q.createImageData(site.nx, site.ny);
   for (const cell of geo.order) { const x = cell % site.nx, y = site.ny - 1 - Math.floor(cell / site.nx), d = D.map[cell], m = Math.min(1, Math.sqrt(Math.abs(d) / M.scale)), h = d * (M.wet || 1) > 0 ? COLOURS.up : COLOURS.down, z = site.z, i = cell, near = (q, ok) => (ok && site.inside[q] ? z[q] : z[i]), light = Math.max(0.72, Math.min(1.12, 1 + 0.35 * (near(i + 1, x < site.nx - 1) - near(i - 1, x > 0) - near(i + site.nx, y > 0) + near(i - site.nx, y < site.ny - 1)) / (2 * site.dx))), o = 4 * (x + y * site.nx); for (let a = 0; a < 3; a++) im.data[o + a] = 255 * light * (0.9 * (1 - m) + h[a] * m); im.data[o + 3] = 255; }
   q.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(t, 0, 0, W, H);
@@ -1192,7 +1234,7 @@ async function mapImage() {
   g.fillStyle = '#fff'; g.fillRect(0, H, W, 74); const bar = g.createLinearGradient(16, 0, 256, 0), flip = M.wet < 0; bar.addColorStop(0, css(flip ? COLOURS.up : COLOURS.down)); bar.addColorStop(0.5, '#e5e5e5'); bar.addColorStop(1, css(flip ? COLOURS.down : COLOURS.up)); g.fillStyle = bar; g.fillRect(16, H + 42, 240, 10);
   g.fillStyle = '#111'; g.font = '500 14px ' + FONT; g.fillText(`${M.label}: ${$('compareNote').textContent.split('. Mean')[0]}`, 16, H + 26); g.font = '12px ' + FONT; g.fillText(`−${M.scale} ${M.unit}`, 16, H + 68); g.textAlign = 'right'; g.fillText(`+${M.scale} ${M.unit}`, 256, H + 68);
   const km = [100, 200, 500, 1000, 2000, 5000].findLast((v) => v / site.dx * k < W / 4) ?? 100, w = km / site.dx * k; g.fillRect(W - 16 - w, H + 46, w, 3); g.fillText(`${km >= 1000 ? km / 1000 + ' km' : km + ' m'} · N ↑ · Data: swisstopo, MeteoSwiss, FSO`, W - 16, H + 66);
-  save(await png(c), `groundwater-${state.place}-difference-${state.compare}-${state.measure}-${isoOf(D.S.a[1])}.png`);
+  save(await png(c), `groundwater-${state.place}-difference-${state.compare}-${state.ground}-${isoOf(D.S.a[1])}.png`);
 }
 function saveVariant() {
   if (!variants.length && runs.now.ready) variants.push({ name: 'AS IT IS', ops: [], ...figures(runs.now) });
@@ -1235,7 +1277,7 @@ function setTool(key) {
 
 function addWork(o) { ops.push(o); worksChanged(); }
 let later = 0;
-function worksChanged() { showWorks(true); overlayKey = ''; drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (state.ground === 'diff' && state.compare === 'time') state.compare = 'design'; rebuildGeo(); syncAll(); } else if (state.compare !== 'time' && state.ground === 'diff') setMode('now'); }, 500); }
+function worksChanged() { showWorks(true); overlayKey = ''; drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (state.diff && ['time', 'usual'].includes(state.compare)) state.compare = 'design'; rebuildGeo(); syncAll(); } else if (!['time', 'usual'].includes(state.compare) && state.diff) setMode('now'); }, 500); }
 function drawWorks() {
   if (!site || !view.works) return;
   // Shapes speak for themselves in the terrain. What lies below it, or is a point, needs a sign.
@@ -1284,13 +1326,18 @@ function handleAt(e) {
   P.forEach((p, i) => { const [x, y] = view.screen(...p), k = Math.hypot(x - e.clientX, y - e.clientY); if (k < d) { d = k; best = i; } });
   return best;
 }
+/** Is the pointer on the section line, or close to it? */
+function nearLine(e) {
+  if (!site || !geo || !state.secLine) return false; const [a, b] = sectionLine().map((p) => view.screen(...p)), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  for (let t = 0; t <= 1.0001; t += 0.05) { const [P, Q] = sectionLine(), [x, y] = view.screen(P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t); if (Math.hypot(x - e.clientX, y - e.clientY) < Math.max(18, l / 36)) return true; } return false;
+}
 // Before the camera hears of it: a handle moves the line, not the view.
 view.canvas.addEventListener('pointerdown', (e) => {
   press = [e.clientX, e.clientY]; const h = e.button === 0 ? handleAt(e) : -1; if (h < 0) return;
   grip = { h, ends: sectionLine() }; press = null; view.controls.enabled = false; view.canvas.setPointerCapture(e.pointerId);
 }, { capture: true });
 view.canvas.addEventListener('pointermove', (e) => {
-  if (!grip) { if (!tool && !e.buttons) view.canvas.style.cursor = handleAt(e) >= 0 ? 'move' : 'grab'; return; }
+  if (!grip) { if (!tool && !e.buttons) { view.canvas.style.cursor = handleAt(e) >= 0 ? 'move' : 'grab'; const on = nearLine(e); if (on !== !!sec.hot) { sec.hot = on; redraw(); } } return; }
   const p = view.pick(e); if (!p || !insideAt(...p)) return;
   if (grip.h === 1) { sec.x = p[0]; sec.y = p[1]; sectionChanged(); return; }
   const other = grip.ends[grip.h ? 0 : 1]; if (Math.hypot(p[0] - other[0], p[1] - other[1]) < 3 * site.dx) return;
@@ -1362,8 +1409,8 @@ async function exportModel(format) {
       save(toSTL([surface({ nx: F.nx, ny: F.ny, dx: F.dx, height: (c) => F.z[c], valid: inside, base: lo - state.printBase / v, map: (x, y, z) => [x * k, y * k, (z - lo) * v + state.printBase] })]), fileName() + '-print-mm.stl');
     } else {
       const layer = (name, color, height, valid) => ({ name, color, ...surface({ nx: F.nx, ny: F.ny, dx: F.dx, height, valid, map: toExport }) });
-      const deep = (c) => { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; return v / 100; };
-      const meshes = [layer('Terrain', [150, 140, 125], (c) => F.z[c], inside), layer('Water_table', [60, 140, 215], (c) => F.z[c] - deep(c), inside)];
+      const deep = (c) => { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * firstWater(f, at[e], geo.H); return v; }, rock = (c) => { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; return v / 100; };
+      const meshes = [layer('Terrain', [150, 140, 125], (c) => F.z[c], inside), layer('First_water', [60, 140, 215], (c) => F.z[c] - deep(c), inside), layer('Water_table_in_rock', [40, 80, 130], (c) => F.z[c] - rock(c), inside)];
       if (s !== site) meshes.push(layer('Terrain_as_it_is', [110, 110, 110], (c) => site.fine.z[c], inside));
       if (masks) { meshes.push(layer('Surface_watershed', [90, 200, 250], (c) => F.z[c] + 0.5, (c) => inside(c) && inMask({ label: masks.surface, nx: geo.fl.flow.nx, ny: geo.fl.flow.ny }, c))); if (masks.under) meshes.push(layer('Groundwater_catchment', [185, 130, 255], (c) => F.z[c] - deep(c) + 0.3, (c) => inside(c) && inMask(masks.under, c))); }
       if (view.patch) { const g = view.patch.geometry, p = g.attributes.position.array, vert = new Float64Array(p.length); for (let v = 0; v < p.length; v += 3) vert.set(toExport(p[v] / view.k + 0.5 * F.nx * F.dx, -p[v + 2] / view.k + 0.5 * F.ny * F.dx, p[v + 1] / view.k / view.exaggeration + view.zRef), v); meshes.push({ name: 'Works_in_detail', color: [185, 138, 60], vert, tri: Uint32Array.from(g.index.array) }); }
@@ -1382,14 +1429,14 @@ async function exportSection() {
   setStatus('PREPARING DWG');
   try {
     const [a, b] = sectionLine(), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.min(6000, Math.max(60, Math.round(len / (view.detail ? 0.5 : Math.max(1, site.fine.dx))))), X = (q) => (len * q) / n;
-    const layers = { Terrain: [52, 54, 58], Water_table: [47, 98, 140], Groundwater: [147, 182, 191], Loose_ground_base: [139, 109, 76], Model_base_90m: [150, 150, 150], Springs: [47, 98, 140], Springs_dry: [180, 87, 63], Grid: [200, 200, 200], Text: [52, 54, 58] };
+    const layers = { Terrain: [52, 54, 58], Water_table: [47, 98, 140], Water_in_upper_storey: [147, 182, 191], Loose_ground_base: [139, 109, 76], Jointed_rock_base: [110, 110, 110], Model_base_200m: [150, 150, 150], Springs: [47, 98, 140], Springs_dry: [180, 87, 63], Grid: [200, 200, 200], Text: [52, 54, 58] };
     const d = { layers, lines: [], fills: [], circles: [], texts: [] };
     /** Unbroken stretches of the line inside the model. */
     const runsOf = (col) => { const out = []; let l = null; col.forEach((c, q) => { if (!c) { l = null; return; } if (!l) out.push((l = [])); l.push([X(q), c]); }); return out; };
     const add = (col, tail, fill) => { for (const l of runsOf(col)) {
       const at = (fn) => l.map(([x, c]) => [x, fn(c)]);
       d.lines.push({ layer: 'Terrain' + tail, points: at((c) => c.z) }, { layer: 'Water_table' + tail, points: at((c) => c.base - Math.min(DEPTH, c.depth)) });
-      if (fill) { d.lines.push({ layer: 'Loose_ground_base', points: at((c) => c.base - Math.min(DEPTH, c.loose)) }, { layer: 'Model_base_90m', points: at((c) => c.base - DEPTH) }); d.fills.push({ layer: 'Groundwater', points: [...at((c) => c.base - Math.min(DEPTH, c.depth)), ...at((c) => c.base - DEPTH).reverse()] }); }
+      if (fill) { d.lines.push({ layer: 'Loose_ground_base', points: at((c) => c.base - Math.min(DEPTH, c.loose)) }, { layer: 'Jointed_rock_base', points: at((c) => c.base - c.H) }, { layer: 'Model_base_200m', points: at((c) => c.base - DEPTH) }); d.fills.push({ layer: 'Water_in_upper_storey', points: [...at((c) => c.base - Math.max(0, c.H - c.hang)), ...at((c) => c.base - c.H).reverse()] }); }
     } };
     const col = profile(f, n); add(col, '', true);
     if (geo.site !== site && runs.now.frames[frame]) { layers.Terrain_as_it_is = [150, 140, 125]; layers.Water_table_as_it_is = [170, 190, 200]; add(profile(runs.now.frames[frame], n).map((c) => c && { ...c, z: c.base }), '_as_it_is', false); }
@@ -1545,6 +1592,9 @@ for (const which of ['section', 'chart']) {
 const inChart = () => { const f = shownFrame(), [a, b] = zoom.chart, p = f ? (f.day - runs.now.from) / axis.total : 0.5; return p > a && p < b ? (p - a) / (b - a) : 0.5; };
 let slide = null; $('sectionCanvas').addEventListener('pointerdown', (e) => { slide = [e.clientX, ...zoom.section]; e.target.setPointerCapture(e.pointerId); }); $('sectionCanvas').addEventListener('pointermove', (e) => { if (!slide || !e.buttons) return; const d = ((slide[0] - e.clientX) / (e.target.clientWidth - 68)) * (slide[2] - slide[1]); show('section', slide[1] + d, slide[2] + d); }); $('sectionCanvas').addEventListener('pointerup', () => { slide = null; });
 $('openDescription').addEventListener('click', () => $('descriptionDialog').showModal());
+$('openAbout').addEventListener('click', () => $('aboutDialog').showModal()); $('closeAbout').addEventListener('click', () => $('aboutDialog').close());
+$('aboutDialog').addEventListener('click', (e) => { if (e.target === $('aboutDialog')) $('aboutDialog').close(); });
+$('descriptionDialog').addEventListener('close', () => $('tour')?.pause());
 $('closeDescription').addEventListener('click', () => $('descriptionDialog').close());
 $('descriptionDialog').addEventListener('click', (e) => { if (e.target === $('descriptionDialog')) $('descriptionDialog').close(); });
 $('bodyInput').addEventListener('change', (e) => { loadTerrain(e.target.files[0]); e.target.value = ''; });
@@ -1553,7 +1603,7 @@ for (const d of document.querySelectorAll('details')) d.addEventListener('toggle
 addEventListener('resize', redraw);
 document.fonts?.ready.then(redraw); document.fonts?.load('500 9px "Geist Mono"').then(redraw).catch(() => {});
 
-buildControls(); tips($('interface'));
+buildControls(); tips($('interface'), (key) => HOW[key]?.[state[key]]);
 const wanted = new URLSearchParams(location.search).get('place');
 state.place = ['hill', 'domleschg'].includes(wanted) ? wanted : 'feldis';
 for (const f of Object.values(fields)) f.sync();
