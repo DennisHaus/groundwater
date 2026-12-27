@@ -4,7 +4,7 @@ import { makeHill, makeWeather } from '../src/hill.js';
 import { projected, trends, dayNumber, isoOf, yearTable, yearDay } from '../src/weather.js';
 import { meanMap, summary, ascGrid } from '../src/compare.js';
 import { MAPS, HOW } from '../src/maps.js';
-import { GroundSim } from '../src/sim.js';
+import { GroundSim, LAYERS } from '../src/sim.js';
 
 const w = makeWeather(), warm = (x, a, b) => { let s = 0, n = 0; for (let d = dayNumber(`${a}-01-01`); d < dayNumber(`${b}-01-01`); d++) { s += x.t[d - x.from]; n++; } return s / n; };
 const rain = (x, a, b) => { let s = 0; for (let d = dayNumber(`${a}-01-01`); d < dayNumber(`${b}-01-01`); d++) s += x.p[d - x.from]; return (s * 1000) / (b - a); };
@@ -39,7 +39,7 @@ test('difference maps: a copy shows nothing, a lower table shows as lower', () =
   assert.ok(Object.values(MAPS).every((q) => q.how.length > 60 && (q.kinds || q.scale > 0)) && HOW.ground.feed);
 });
 test('a century on the trend: water is conserved and the springs lose', () => {
-  const site = makeHill(), x = projected(w, 2126, 'trend', 1), y = projected(w, 2126, 'today', 1), go = (v) => { const g = new GroundSim(site); g.start(); let s = 0, n = 0, in_ = 0; const S = () => { let a = 0; for (const c of g.order) { a += g.V[c] + g.snow[c] + g.soil[c] + g.pond[c] + g.seep[c]; for (let l = 0; l < 11; l++) a += g.wet[c * 11 + l]; } return a / g.order.length; }, s0 = S(); for (let d = dayNumber('2010-01-01'); d <= v.to; d++) { const k = d - v.from, r = g.step({ p: v.p[k], t: v.t[k], zp: v.zp, zt: v.zt, day: yearDay(d) }, v.gradient); in_ += r.p - r.et - r.runoff - r.edge - r.springs; if (d > dayNumber('2106-01-01')) { s += g.spring[0] + g.spring[1] + g.spring[2]; n++; } } return [s / n, Math.abs(S() - s0 - in_)]; };
+  const site = makeHill(), x = projected(w, 2126, 'trend', 1), y = projected(w, 2126, 'today', 1), go = (v) => { const g = new GroundSim(site); g.start(); let s = 0, n = 0, in_ = 0; const S = () => { let a = 0; for (const c of g.order) { a += g.V[c] + g.U[c] + g.snow[c] + g.soil[c] + g.pond[c] + g.seep[c]; for (let l = 0; l < LAYERS; l++) a += g.wet[c * LAYERS + l]; } return a / g.order.length; }, s0 = S(); for (let d = dayNumber('2010-01-01'); d <= v.to; d++) { const k = d - v.from, r = g.step({ p: v.p[k], t: v.t[k], zp: v.zp, zt: v.zt, day: yearDay(d) }, v.gradient); in_ += r.p - r.et - r.runoff - r.edge - r.springs; if (d > dayNumber('2106-01-01')) { s += g.spring[0] + g.spring[1] + g.spring[2]; n++; } } return [s / n, Math.abs(S() - s0 - in_)]; };
   const a = go(x), b = go(y); console.log(`  springs 2106–2126: ${b[0].toFixed(0)} m³/day in the climate of today, ${a[0].toFixed(0)} on the trend; error ${(a[1] * 1000).toExponential(1)} mm`);
   assert.ok(a[0] < b[0] && a[1] < 0.002);
 });
