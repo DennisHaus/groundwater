@@ -422,7 +422,7 @@ export class GroundSim {
         if (x <= 0) continue;
         U[c] -= u; V[c] -= v; const m3 = x * area[c]; spring[q] += m3;
         // Captured water leaves through a pipe, a ditch leads to its lower end, a free spring runs on.
-        if (springs[q].captured) this.springTotal += m3; else { const e = springs[q].exit ?? c; seep[e] += m3 / area[e]; }
+        if (springs[q].captured) this.springTotal += m3; else { const e = springs[q].exit ?? c; seep[e] += m3 / area[e]; sum.seep += m3 / this.total; }
       }
       for (let q = 0; q < order.length; q++) {
         const c = order[q], top = cumV[c * (L + 1) + L];

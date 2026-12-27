@@ -683,7 +683,7 @@ function groundColours(r, f) {
     if (fine) { const i = Math.floor(x / F.h) - F.x0, j = Math.floor(y / F.h) - F.y0, q = i + j * F.nx; if (i >= 0 && j >= 0 && i < F.nx && j < F.ny && F.sub[q] >= 0) { shade(fine[q], o); return true; } }
     const q = geo.subOf(x, y); if (q < 0) return false; shade(V[q], o); return true;
   };
-  const white = (o, mm) => { const k = 0.85 * Math.min(1, mm / 60); for (let a = 0; a < 3; a++) o[a] += k * (0.98 - o[a]); };
+  const white = (o, mm) => { const k = 0.55 * Math.min(1, mm / 60); for (let a = 0; a < 3; a++) o[a] += k * (0.98 - o[a]); };
   if (state.snowy && G !== 'snow' && !state.diff) { for (const c of geo.order) { const q = [out[3 * c], out[3 * c + 1], out[3 * c + 2]]; white(q, f.snow[c]); set(c, q); } const under = view.nearColour; if (under) view.nearColour = (x, y, o) => { if (!under(x, y, o)) return false; white(o, f.snow[geo.subOf(x, y)] ?? 0); return true; }; }
   // Only the ground that drains to a chosen spring feeds it.
   const L = G === 'feed' && !state.diff ? geo.feed : null, fed = L && ((x, y) => L.label[Math.floor((x / (s.nx * s.dx)) * L.nx) + Math.floor((y / (s.ny * s.dx)) * L.ny) * L.nx] >= 0);
