@@ -10,8 +10,8 @@ export const css = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 // Muted colours after Hokusai's prints (Prussian blue, sand, brick, moss) and the national map.
 export const RAMPS = {
-  water: ['#dccaa6', '#cfc7ab', '#a6bfbd', '#739fb3', '#456f92'].map(hex),
-  depth: ['#4a7699', '#93b6bf', '#d5dac3', '#e3cc9f', '#c49c77'].map(hex),
+  water: ['#e2d2b0', '#d8d1b8', '#b9ccc8', '#94b7c2', '#739fb5'].map(hex),
+  depth: ['#7ea9bc', '#acc9cb', '#dfe2cf', '#e9d5ac', '#cfab87'].map(hex),
   recharge: ['#e8dfca', '#c8d4c8', '#8db3bd', '#4a769a'].map(hex),
   snow: ['#d9ceb8', '#ebe8e0', '#ffffff'].map(hex),
   stress: ['#c6cfa4', '#e0c893', '#cd8a64', '#ad5440'].map(hex),
@@ -24,7 +24,7 @@ export function ramp(name, t, out = []) {
 }
 export const rampCss = (name) => `linear-gradient(90deg, ${RAMPS[name].map(css).join(', ')})`;
 export const COLOURS = Object.fromEntries(Object.entries({
-  run: '#4f83a6', ground: '#7d6488', spring: '#2f628c', dry: '#b4573f', captured: '#fbf7ee', surface: '#7fabbb', under: '#b397b3',
+  run: '#38688f', ground: '#7d6488', spring: '#2f628c', dry: '#b4573f', captured: '#fbf7ee', surface: '#7fabbb', under: '#b397b3',
   up: '#44769d', down: '#bf674c', land: '#e6dfce', other: '#8aa9b8', otherDry: '#cda892', slide: '#cf9f90', drop: '#f7fbfb', paper: '#fbf7ee', ink: '#34363a', contour: '#8b6d4c'
 }).map(([k, v]) => [k, hex(v)]));
 export const PASTELS = ['#9cbccb', '#e0bd8d', '#a9bf9b', '#d29d86', '#b7a3bd', '#d9cf98', '#7fa6b5', '#c7b299', '#93b3a6', '#dcaea0', '#8f9fc0', '#c3c9a2'].map(hex);
@@ -72,8 +72,8 @@ export class View {
     this.camera = this.perspective; this.controls = this.orbit; this.plan.enabled = false;
     this.showGround = true;
     this.inset = 0; // height of the panels over the lower edge, pixels
-    this.scene.add(new THREE.HemisphereLight(0xfffdf6, 0x8d9ab0, 1.72));
-    const sun = new THREE.DirectionalLight(0xfff6e4, 1.62);
+    this.scene.add(new THREE.HemisphereLight(0xfffdf6, 0xa9b2c1, 2.0));
+    const sun = new THREE.DirectionalLight(0xfff6e4, 1.3);
     sun.position.set(-60, 55, -45);
     this.scene.add(sun);
     this.group = new THREE.Group();

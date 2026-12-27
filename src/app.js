@@ -763,7 +763,7 @@ function drawSection(r, f) {
       ramp('water', EDGES[l] >= c.depth ? 1 : 0.82 * t, rgb); g.fillStyle = css(rgb);
       const y0 = Y(c.z) + D(EDGES[l]); g.fillRect(x0, y0, wide, Y(c.z) + D(EDGES[l + 1]) - y0 + 0.5);
     }
-    if (c.depth < DEPTH) { g.fillStyle = css(COLOURS.run); const y = Y(c.z) + D(c.depth); g.fillRect(x0, y, wide, Y(c.z) + D(DEPTH) - y); }
+    if (c.depth < DEPTH) { g.fillStyle = css(ramp('water', 1)); const y = Y(c.z) + D(c.depth); g.fillRect(x0, y, wide, Y(c.z) + D(DEPTH) - y); }
     if (c.snow > 5) { g.fillStyle = '#fdfdfb'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(x0, Y(c.z) - t, wide, t); }
   }
   const path = (fn) => { g.beginPath(); let pen = false; col.forEach((c, q) => { if (!c) { pen = false; return; } const y = fn(c); if (pen) g.lineTo(X(q), y); else g.moveTo(X(q), y); pen = true; }); };
