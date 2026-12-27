@@ -149,7 +149,7 @@ export class View {
     const table = new THREE.BufferGeometry();
     attr(table, 'position', plane(), 3); attr(table, 'normal', new Float32Array(3 * n), 3);
     this.table = new THREE.Mesh(table, new THREE.MeshLambertMaterial({ color: 0x6f9db4, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
-    this.table.renderOrder = 1;
+    this.table.renderOrder = 1; this.table.visible = false;
     this.skirt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 
     // Moving water as short strokes.
@@ -252,6 +252,7 @@ export class View {
       for (let k = 0; k < 3; k++) { p[3 * (v + k)] = xyz[3 * (v + k)]; p[3 * (v + k) + 1] = xyz[3 * (v + k) + 2]; p[3 * (v + k) + 2] = xyz[3 * (v + k) + 1]; }
       const o = 3 * v, ax = p[o + 3] - p[o], ay = p[o + 4] - p[o + 1], az = p[o + 5] - p[o + 2], bx = p[o + 6] - p[o], by = p[o + 7] - p[o + 1], bz = p[o + 8] - p[o + 2];
       let x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; const l = Math.hypot(x, y, z) || 1, s = y < 0 ? -1 : 1; x *= s / l; y *= s / l; z *= s / l;
+      if (s < 0) for (let a = 0; a < 3; a++) { const t = p[o + 3 + a]; p[o + 3 + a] = p[o + 6 + a]; p[o + 6 + a] = t; } // roofs face up
       for (let k = 0; k < 3; k++) { q.set([x, y, z], o + 3 * k); c.set(y > 0.25 ? COLOURS.roof : COLOURS.wall, o + 3 * k); }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
