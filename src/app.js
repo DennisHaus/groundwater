@@ -1,4 +1,6 @@
-import { View, COLOURS, css, ramp, rampCss } from './view.js';
+import { View, COLOURS, PASTELS, SYMBOL, css, ramp, rampCss } from './view.js';
+import { regions, feeders } from './regions.js';
+import { toDWG } from './dwg.js';
 import { EDGES, LAYERS, DEPTH, COVERS, upstream, headDrainage } from './sim.js';
 import { loadSite, boxOf, goodCell, GEO_COLOUR } from './geo.js';
 import { loadWeather, yearTable, future, averaged, projected, trends, CLIMATES, dayNumber, isoOf, hydroYear } from './weather.js';
@@ -13,8 +15,8 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 const COLUMNS = ['p', 't', 'melt', 'et', 'runoff', 'recharge', 'groundwater', 'snow', 'soil', 'springs', 'percolating', 'deficit', 'irrigation'];
 const COL = Object.fromEntries(COLUMNS.map((k, i) => [k, i])), C = COLUMNS.length;
-const COVER_COLOUR = [[0.45, 0.56, 0.33], [0.17, 0.33, 0.20], [0.38, 0.45, 0.27], [0.62, 0.60, 0.57], [0.78, 0.45, 0.42], [0.25, 0.50, 0.75]];
-const NOW = [0.36, 0.80, 0.98], PLAN = [1, 0.89, 0.36];
+const COVER_COLOUR = [[0.87, 0.88, 0.71], [0.64, 0.74, 0.58], [0.77, 0.81, 0.62], [0.79, 0.77, 0.73], [0.81, 0.62, 0.56], [0.55, 0.71, 0.80]];
+const NOW = [0.29, 0.51, 0.66], PLAN = [0.77, 0.54, 0.22], FONT = '"Geist Mono", ui-monospace, Menlo, monospace';
 /** Yields the municipality of Domleschg reported for the Feldis supply in autumn 2026, m³ a day. */
 const FELDIS = [['2026-09-01', 114], ['2026-09-30', 80]];
 
@@ -28,11 +30,12 @@ const state = {
   compare: 'design', measure: 'table', window: '10',
   depth: 1.5, spacing: 15, height: -2, cover: 1,
   rule: 'soil', share: 50, low: 0, high: 4000, spare: true,
-  version: 'now', ground: 'table', opacity: 100, table: false, streams: true, above: true, below: true, dots: true, masks: true, minArea: 0.5,
-  camera: 'perspective', exaggeration: 1, showSection: true, section: 50, cut: false, stretch: 6,
+  version: 'now', ground: 'table', opacity: 100, table: false, streams: true, above: true, below: false, dots: true, others: true, dryOnes: true, sheds: 'springs', shedKind: 'under', fills: true, borders: true, minArea: 0.5,
+  contourLines: true, faces: true, drawn: true, secLine: true, snowy: false, showChart: true, showLegends: true, theme: 'paper',
+  camera: 'perspective', exaggeration: 1, showSection: true, azimuth: 90, shift: 0, cut: false, stretch: 6,
   start: '2015', spin: 8, speed: 12,
   infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8,
-  coords: 'shifted', printSize: 200, printBase: 5, printScale: 1, filmWhat: 'both', filmWidth: '1920', ink: 'light'
+  coords: 'shifted', printSize: 200, printBase: 5, printScale: 1, filmWhat: 'both', filmWidth: '1920', ink: 'dark', imageWhat: 'both', imageWidth: '3840', imageInk: 'dark'
 };
 let site = null, weather = null, run = null;  // run: weather the models use now
 let runs = { now: null, plan: null };         // calculated versions
@@ -42,7 +45,7 @@ let variantKey = '';
 let problem = '';                             // why the Swiss data is missing
 let geo = null;                               // drainage, traits and view weights of the site shown
 let chosen = null;                            // { kind: 'spring' | 'point', index, cell, x, y }
-let masks = null, maps = {}, observed = [], why = null, sectionPoints = null, tool = null, draft = [], film = null, ticket = 0;
+let masks = null, maps = {}, observed = [], why = null, sec = { x: 0, y: 0, half: null }, tool = null, draft = [], film = null, ticket = 0;
 
 const view = new View($('viewer'));
 
@@ -113,17 +116,17 @@ function buildControls() {
   const redo = (done) => { if (done) calculate(); };
   const draw = () => redraw();
 
-  // Place
+  // 1.1 Place
   buttons('panelPlace', ['CHOOSE A PLACE ON THE MAP', () => map.open(), 'mapButton']);
   choice('panelPlace', 'place', 'PLACE', { feldis: 'FELDIS · SLOPE', domleschg: 'DOMLESCHG · VALLEY', hill: 'SIMPLE HILLSIDE', own: 'OWN PLACE' }, () => { if (state.place === 'own') map.open(); else openPlace(state.place); });
   number('panelPlace', 'cell', 'CELL SIZE', { unit: 'm', min: 5, max: 300, log: true, on: (d) => { if (d && request) load({ ...request, cell: state.cell }, true); }, title: 'Small cells for a slope, large ones for a valley. Half the cell size takes four times as long.' });
   buttons('panelPlace', ['OPEN A DETAIL', () => setTool('detail'), 'detailButton'], ['BACK TO THE VALLEY', back, 'backButton']);
   note('panelPlace', 'siteNote');
 
-  // Drought
+  // 1.2 Drought
   $('panelDrought').append(el('canvas', { id: 'years' }));
   note('panelDrought', 'yearNote');
-  choice('panelDrought', 'pick', 'SPRINGS', { captured: 'ALL CAPTURED', group: 'ABOVE FELDIS', all: 'ALL SPRINGS', one: 'THE CLICKED ONE' }, () => { why = null; redraw(); });
+  choice('panelDrought', 'pick', 'SPRINGS', { captured: 'ALL CAPTURED', group: 'ABOVE FELDIS', all: 'ALL SPRINGS', one: 'THE CLICKED ONE' }, () => { why = null; if (state.pick !== 'one') chosen = masks = null; redraw(); });
   buttons('panelDrought', ['WHY SO LITTLE WATER?', explain, 'whyButton']);
   note('panelDrought', 'whyNote');
   title('panelDrought', 'UPCOMING DROUGHTS');
@@ -136,14 +139,16 @@ function buildControls() {
   number('panelDrought', 'summer', 'RAIN IN SUMMER', { unit: '%', min: 40, max: 150, round: 5, on: own });
   number('panelDrought', 'winter', 'RAIN IN WINTER', { unit: '%', min: 40, max: 150, round: 5, on: own });
   note('panelDrought', 'climateNote');
-  title('panelDrought', 'SUPPLY AND STORAGE');
-  number('panelDrought', 'demand', 'DEMAND', { unit: 'm³ / DAY', min: 0, max: 5000, round: 1, on: draw, title: 'Water a village or farm needs from the chosen springs. 0 switches this off.' });
-  number('panelDrought', 'tank', 'STORAGE', { unit: 'm³', min: 0, max: 100000, round: 10, on: draw });
-  note('panelDrought', 'supplyNote');
-  title('panelDrought', 'MEASURED YIELD');
-  buttons('panelDrought', ['LOAD CSV', () => $('yieldInput').click()], ['CLEAR', () => { observed = []; redraw(); }]);
 
-  // Projection
+  // 2.1 Maps of the ground
+  choice('panelMaps', 'ground', 'GROUND SHOWS', { table: 'DEPTH TO WATER TABLE', soil: 'SOIL MOISTURE', stress: 'DROUGHT STRESS OF PLANTS', recharge: 'WATER REACHING THE WATER TABLE', latency: 'TIME UNTIL IT COMES OUT', suit: 'WHERE HOLDING WATER HELPS', diff: 'DIFFERENCE MAP', snow: 'SNOW', geology: 'GEOLOGY', cover: 'LAND COVER', plain: 'TERRAIN ONLY' }, () => { if (state.ground === 'diff') setMode('diff'); else { notes(); redraw(); } });
+  choice('panelMaps', 'sheds', 'WATERSHEDS', { springs: 'OF THE CHOSEN SPRINGS', all: 'ALL IN THE AREA', none: 'HIDE' }, () => { notes(); redraw(); });
+  choice('panelMaps', 'shedKind', 'WATER THAT FLOWS', { under: 'IN THE GROUND', surface: 'ON THE SURFACE' }, () => redraw());
+  number('panelMaps', 'minArea', 'WATERSHEDS LARGER THAN', { unit: 'km²', min: 0.02, max: 50, log: true, on: () => { maps.sheds = null; redraw(); } });
+  choice('panelMaps', 'chart', 'CHART SHOWS', { springs: 'YIELD OF THE SPRINGS', groundwater: 'STORED GROUNDWATER', runoff: 'RUNOFF', deficit: 'WATER PLANTS LACK' }, draw);
+  note('panelMaps', 'mapNote', 'Click a spring or any other point in the model for its own watershed.');
+
+  // 2.2 Projection
   choice('panelFuture', 'horizon', 'CALCULATE UNTIL', { 0: 'TODAY', 2050: '2050', 2075: '2075', 2100: '2100', 2126: '2126 · 100 YEARS' }, () => {
     // A climate needs thirty years on both sides of a comparison.
     if (state.horizon !== '0') { state.ahead = 'none'; if (+state.start > 1990) state.start = '1990'; state.window = '30'; } else { state.start = '2015'; state.window = '10'; }
@@ -154,70 +159,93 @@ function buildControls() {
   note('panelFuture', 'futureNote');
   $('panelFuture').append(el('div', { id: 'futureTable' }));
 
-  // Difference maps
+  // 2.3 Difference maps
   choice('panelCompare', 'compare', 'COMPARE', { design: 'DESIGN − AS IT IS, SAME DATE', time: 'SHOWN DATE − TODAY, AS IT IS', both: 'DESIGN AT SHOWN DATE − AS IT IS TODAY' }, () => setMode('diff'));
   choice('panelCompare', 'measure', 'OF THE', Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])), () => setMode('diff'));
   choice('panelCompare', 'window', 'MEAN OF', { 0: 'THE SHOWN STATE', 1: 'ONE YEAR', 10: 'TEN YEARS', 30: 'THIRTY YEARS' }, () => setMode('diff'), 'A mean over thirty years shows the change of the climate, a single state also the weather of the moment.');
   note('panelCompare', 'compareNote');
-  buttons('panelCompare', ['MAP FOR GIS (ASC)', exportDifference], ['MAP AS IMAGE', mapImage]);
 
-  // Design
-  title('panelDesign', 'DRAW');
+  // 2.4 Section
+  number('panelSection', 'azimuth', 'ROTATE, DIRECTION', { unit: '°', min: 0, max: 359, round: 1, on: () => sectionChanged() });
+  number('panelSection', 'shift', 'MOVE SIDEWAYS', { unit: '%', min: -70, max: 70, round: 1, on: () => { moveSection(); sectionChanged(); } });
+  buttons('panelSection', ['DRAW A NEW LINE', () => setTool('section'), 'sectionButton'], ['FULL LENGTH', () => { sec.half = null; sectionChanged(); }]);
+  buttons('panelSection', ['WEST – EAST', () => { state.azimuth = 90; sec.half = null; sectionChanged(); }], ['SOUTH – NORTH', () => { state.azimuth = 0; sec.half = null; sectionChanged(); }]);
+  number('panelSection', 'stretch', 'DEPTH IN THE PICTURE ×', { min: 1, max: 20, round: 1, on: draw });
+  check('panelSection', 'cut', 'CUT THE MODEL OPEN ALONG IT', () => { cut(); redraw(); });
+  buttons('panelSection', ['SECTION AS DWG', exportSection]);
+  note('panelSection', 'sectionNote', 'In the model, drag the middle handle to move the line and an end handle to turn or shorten it.');
+
+  // 2.5 Supply
+  number('panelSupply', 'demand', 'DEMAND', { unit: 'm³ / DAY', min: 0, max: 5000, round: 1, on: draw, title: 'Water a village or farm needs from the chosen springs. 0 switches this off.' });
+  number('panelSupply', 'tank', 'STORAGE', { unit: 'm³', min: 0, max: 100000, round: 10, on: draw });
+  note('panelSupply', 'supplyNote');
+  title('panelSupply', 'MEASURED YIELD');
+  buttons('panelSupply', ['LOAD CSV', () => $('yieldInput').click()], ['CLEAR', () => { observed = []; redraw(); }]);
+
+  // 3.1 Draw
   const grid = el('div', { className: 'tool-grid' });
   for (const [key, t] of Object.entries(WORKS)) {
     const b = el('button', { type: 'button', title: t.hint }); b.append(el('i'), t.label); b.firstChild.style.background = css(t.colour);
     b.addEventListener('click', () => setTool(tool === key ? null : key)); t.button = b; grid.append(b);
   }
-  $('panelDesign').append(grid);
-  note('panelDesign', 'toolNote');
-  number('panelDesign', 'depth', 'DEPTH', { unit: 'm', min: 0.1, max: 60, log: true });
-  number('panelDesign', 'spacing', 'DISTANCE BETWEEN LINES', { unit: 'm', min: 3, max: 100, log: true });
-  number('panelDesign', 'height', 'HEIGHT', { unit: 'm', min: -20, max: 20, round: 0.1 });
-  choice('panelDesign', 'cover', 'LAND COVER', Object.fromEntries(COVERS.slice(0, 5).map((c, i) => [i, c.name.toUpperCase()])));
-  buttons('panelDesign', ['LOAD SHAPED TERRAIN', () => $('bodyInput').click()]);
-  title('panelDesign', 'STRATEGY FOR THE WHOLE AREA');
-  choice('panelDesign', 'rule', 'STRATEGY', Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, r.label])), draw);
-  number('panelDesign', 'share', 'SHARE OF SUITABLE LAND', { unit: '%', min: 5, max: 100, round: 5, on: draw });
-  number('panelDesign', 'low', 'FROM', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
-  number('panelDesign', 'high', 'UP TO', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
-  check('panelDesign', 'spare', 'LEAVE OUT MAPPED SLIDES', draw);
-  note('panelDesign', 'ruleNote');
-  buttons('panelDesign', ['ADD STRATEGY', () => addWork({ type: 'rule', rule: state.rule, share: state.share, low: state.low, high: state.high, spare: state.spare })]);
-  title('panelDesign', 'WORKS');
-  $('panelDesign').append(el('div', { id: 'works', className: 'works' }));
-  buttons('panelDesign', ['UNDO', () => { ops.pop(); worksChanged(); }, 'undoButton'], ['CLEAR', () => { ops = []; worksChanged(); }, 'clearButton']);
-  buttons('panelDesign', ['SAVE AS VARIANT', saveVariant, 'variantButton'], ['WHERE WOULD IT HELP?', () => { state.ground = state.ground === 'suit' ? 'table' : 'suit'; syncAll(); }, 'suitButton']);
-  $('panelDesign').append(el('div', { id: 'variants' }));
-  note('panelDesign', 'designNote');
+  $('panelDraw').append(grid);
+  note('panelDraw', 'toolNote');
+  number('panelDraw', 'depth', 'DEPTH', { unit: 'm', min: 0.1, max: 60, log: true });
+  number('panelDraw', 'spacing', 'DISTANCE BETWEEN LINES', { unit: 'm', min: 3, max: 100, log: true });
+  number('panelDraw', 'height', 'HEIGHT', { unit: 'm', min: -20, max: 20, round: 0.1 });
+  choice('panelDraw', 'cover', 'LAND COVER', Object.fromEntries(COVERS.slice(0, 5).map((c, i) => [i, c.name.toUpperCase()])));
+  buttons('panelDraw', ['LOAD SHAPED TERRAIN', () => $('bodyInput').click()]);
 
-  // Display
-  choice('panelDisplay', 'version', 'SHOW', { now: 'AS IT IS', plan: 'DESIGN' }, () => { rebuildGeo(); redraw(); });
-  choice('panelDisplay', 'ground', 'GROUND SHOWS', { table: 'DEPTH TO WATER TABLE', soil: 'SOIL MOISTURE', stress: 'DROUGHT STRESS OF PLANTS', recharge: 'WATER REACHING THE WATER TABLE', latency: 'TIME UNTIL IT COMES OUT', suit: 'WHERE HOLDING WATER HELPS', diff: 'DIFFERENCE MAP', sheds: 'ALL WATERSHEDS', snow: 'SNOW', geology: 'GEOLOGY', cover: 'LAND COVER', plain: 'TERRAIN ONLY' }, () => { if (state.ground === 'diff') setMode('diff'); else { notes(); redraw(); } });
-  number('panelDisplay', 'minArea', 'WATERSHEDS LARGER THAN', { unit: 'km²', min: 0.02, max: 50, log: true, on: () => { maps.sheds = null; redraw(); } });
-  number('panelDisplay', 'opacity', 'GROUND OPACITY', { unit: '%', min: 0, max: 100, round: 5, on: draw });
-  check('panelDisplay', 'table', 'WATER TABLE AS SURFACE', draw);
-  check('panelDisplay', 'streams', 'SURFACE RUNOFF', draw);
-  check('panelDisplay', 'above', 'DROPS ON THE SURFACE', draw);
-  check('panelDisplay', 'below', 'DROPS IN THE GROUND', draw);
-  check('panelDisplay', 'dots', 'SPRINGS', draw);
-  check('panelDisplay', 'masks', 'WATERSHEDS OF THE CLICKED POINT', draw);
-  choice('panelDisplay', 'camera', 'VIEW', { perspective: 'PERSPECTIVE', top: 'TOP VIEW, ORTHOGRAPHIC' }, () => { layout(); fit(); });
-  number('panelDisplay', 'exaggeration', 'HEIGHTS ×', { min: 0.5, max: 4, round: 0.1, on: () => { view.exaggeration = state.exaggeration; view.buildStreams(geo.to, site.nx, site.inside); drawWorks(); redraw(); } });
-  title('panelDisplay', 'SECTION');
-  check('panelDisplay', 'showSection', 'SHOW SECTION', () => { layout(); redraw(); });
-  number('panelDisplay', 'section', 'POSITION FROM SOUTH TO NORTH', { unit: '%', min: 1, max: 99, round: 1, on: () => { sectionPoints = null; if (state.cut) cut(); redraw(); } });
-  number('panelDisplay', 'stretch', 'DEPTH IN THE SECTION ×', { min: 1, max: 20, round: 1, on: draw });
-  buttons('panelDisplay', ['DRAW A SECTION LINE', () => setTool('section'), 'sectionButton']);
-  check('panelDisplay', 'cut', 'CUT THE MODEL OPEN ALONG IT', () => { cut(); redraw(); });
+  // 3.2 Strategy
+  choice('panelStrategy', 'rule', 'STRATEGY', Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, r.label])), draw);
+  number('panelStrategy', 'share', 'SHARE OF SUITABLE LAND', { unit: '%', min: 5, max: 100, round: 5, on: draw });
+  number('panelStrategy', 'low', 'FROM', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
+  number('panelStrategy', 'high', 'UP TO', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
+  check('panelStrategy', 'spare', 'LEAVE OUT MAPPED SLIDES', draw);
+  note('panelStrategy', 'ruleNote');
+  buttons('panelStrategy', ['ADD STRATEGY', () => addWork({ type: 'rule', rule: state.rule, share: state.share, low: state.low, high: state.high, spare: state.spare })], ['WHERE DOES IT HELP?', () => { state.ground = state.ground === 'suit' ? 'table' : 'suit'; syncAll(); }, 'suitButton']);
 
-  // Weather and time
+  // 3.3 Works and variants
+  $('panelWorks').append(el('div', { id: 'works', className: 'works' }));
+  buttons('panelWorks', ['UNDO', () => { ops.pop(); worksChanged(); }, 'undoButton'], ['CLEAR', () => { ops = []; worksChanged(); }, 'clearButton']);
+  buttons('panelWorks', ['SAVE AS VARIANT', saveVariant, 'variantButton']);
+  $('panelWorks').append(el('div', { id: 'variants' }));
+  note('panelWorks', 'designNote');
+
+  // 4 Appearance
+  title('panelLook', 'WATER');
+  check('panelLook', 'streams', 'STREAMS', draw);
+  check('panelLook', 'above', 'MOVING WATER ON THE SURFACE', draw);
+  check('panelLook', 'below', 'MOVING WATER IN THE GROUND', draw);
+  check('panelLook', 'table', 'WATER TABLE AS A SURFACE', draw);
+  check('panelLook', 'snowy', 'SNOW COVER', draw);
+  title('panelLook', 'SPRINGS AND WATERSHEDS');
+  check('panelLook', 'dots', 'CHOSEN SPRINGS', draw);
+  check('panelLook', 'others', 'OTHER SPRINGS', draw);
+  check('panelLook', 'dryOnes', 'DRY SPRINGS', draw);
+  check('panelLook', 'fills', 'WATERSHEDS AS SURFACES', draw);
+  check('panelLook', 'borders', 'BORDERS OF THE WATERSHEDS', draw);
+  title('panelLook', 'GROUND');
+  number('panelLook', 'opacity', 'GROUND OPACITY', { unit: '%', min: 0, max: 100, round: 5, on: draw });
+  check('panelLook', 'contourLines', 'CONTOUR LINES', draw);
+  check('panelLook', 'faces', 'CUT FACES OF THE BLOCK', draw);
+  check('panelLook', 'drawn', 'DRAWN WORKS', draw);
+  check('panelLook', 'secLine', 'SECTION LINE', draw);
+  title('panelLook', 'PICTURE');
+  check('panelLook', 'showSection', 'SECTION PANEL', () => { layout(); redraw(); });
+  check('panelLook', 'showChart', 'CHART PANEL', () => { layout(); redraw(); });
+  check('panelLook', 'showLegends', 'LEGENDS', () => { layout(); redraw(); });
+  choice('panelLook', 'theme', 'BACKGROUND', { paper: 'PAPER', dark: 'DARK' }, () => { layout(); redraw(); });
+  choice('panelLook', 'camera', 'VIEW', { perspective: 'PERSPECTIVE', top: 'TOP VIEW, ORTHOGRAPHIC' }, () => { layout(); fit(); });
+  number('panelLook', 'exaggeration', 'HEIGHTS ×', { min: 0.5, max: 4, round: 0.1, on: () => { view.exaggeration = state.exaggeration; view.buildContours(geo.valid); drops.frame = null; overlayKey = ''; drawWorks(); redraw(); } });
+
+  // 5.1 Weather and time
   choice('panelTime', 'start', 'START IN', Object.fromEntries([1972, 1980, 1990, 2000, 2005, 2010, 2015, 2018, 2020, 2023].map((y) => [y, y])), redo);
   number('panelTime', 'spin', 'YEARS BEFORE THE START', { min: 1, max: 30, round: 1, on: redo, title: 'The groundwater needs years to find its level. These years are calculated first and not shown.' });
   number('panelTime', 'speed', 'PLAYBACK', { unit: 'WEEKS / s', min: 1, max: 60, log: true });
-  choice('panelTime', 'chart', 'CHART SHOWS', { springs: 'YIELD OF THE SPRINGS', groundwater: 'STORED GROUNDWATER', runoff: 'RUNOFF', deficit: 'WATER PLANTS LACK' }, draw);
   note('panelTime', 'weatherNote');
 
-  // Ground
+  // 5.2 Ground
   number('panelGround', 'infiltration', 'INFILTRATION CAPACITY ×', { min: 0.05, max: 5, log: true, on: redo });
   number('panelGround', 'fieldWater', 'WATER THE SOIL HOLDS FOR PLANTS', { unit: '%', min: 4, max: 30, round: 1, on: redo });
   number('panelGround', 'bypass', 'THROUGH CRACKS PAST THE ROOTS', { unit: '%', min: 0, max: 60, round: 1, on: redo });
@@ -229,22 +257,30 @@ function buildControls() {
   number('panelGround', 'degreeDay', 'SNOW MELT', { unit: 'mm PER °C AND DAY', min: 1, max: 8, round: 0.1, on: redo });
   buttons('panelGround', ['DEFAULT VALUES', () => { Object.assign(state, { infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8 }); syncAll(); calculate(); }]);
 
-  // Export
+  // 6.1 Models and drawings
   choice('panelExport', 'coords', 'COORDINATES', { local: 'LOCAL', shifted: 'LV95 MINUS A ROUND NUMBER', lv95: 'LV95' }, notes);
   note('panelExport', 'coordNote');
   buttons('panelExport', ['3DM FOR RHINO', () => exportModel('3dm')], ['OBJ', () => exportModel('obj')]);
-  number('panelExport', 'printSize', '3D PRINT, LONGER SIDE', { unit: 'mm', min: 40, max: 1000, round: 5 });
+  buttons('panelExport', ['SECTION AS DWG', exportSection], ['TABLE AS CSV', exportTable]);
+  buttons('panelExport', ['DIFFERENCE FOR GIS (ASC)', exportDifference]);
+  title('panelExport', '3D PRINT');
+  number('panelExport', 'printSize', 'LONGER SIDE', { unit: 'mm', min: 40, max: 1000, round: 5 });
   number('panelExport', 'printBase', 'BASE', { unit: 'mm', min: 1, max: 50, round: 1 });
   number('panelExport', 'printScale', 'HEIGHTS ×', { min: 0.5, max: 5, round: 0.1 });
-  buttons('panelExport', ['STL FOR 3D PRINT', () => exportModel('stl')], ['TABLE AS CSV', exportTable]);
+  buttons('panelExport', ['STL FOR 3D PRINT', () => exportModel('stl')]);
 
-  // Film
-  choice('panelFilm', 'filmWhat', 'CAPTURE', { both: '3D VIEW, SECTION, CHART', view: '3D VIEW', section: 'SECTION' });
-  choice('panelFilm', 'filmWidth', 'WIDTH', { screen: 'AS ON SCREEN', 1920: '1920 px', 3840: '3840 px' });
-  choice('panelFilm', 'ink', 'LINES AND TEXT', { light: 'LIGHT', dark: 'DARK' }, draw);
-  buttons('panelFilm', ['RECORD WEBM', () => record('webm'), 'webmButton'], ['RECORD PNG SEQUENCE', () => record('png'), 'sequenceButton']);
-  buttons('panelFilm', ['SAVE ONE IMAGE', saveImages]);
+  // 6.2 Film, 6.3 images
+  const what = { both: '3D VIEW, SECTION, CHART', view: '3D VIEW', section: 'SECTION' }, wide = { screen: 'AS ON SCREEN', 1920: '1920 px', 3840: '3840 px' }, ink = { dark: 'DARK', light: 'LIGHT' };
+  choice('panelFilm', 'filmWhat', 'CAPTURE', what);
+  choice('panelFilm', 'filmWidth', 'WIDTH', wide);
+  choice('panelFilm', 'ink', 'LINES AND TEXT', ink, draw);
+  buttons('panelFilm', ['RECORD WEBM', () => record('webm'), 'webmButton'], ['PNG SEQUENCE', () => record('png'), 'sequenceButton']);
   note('panelFilm', 'filmNote', 'The background is transparent. Recording starts at the shown date and ends at the end of the timeline or with STOP.');
+  choice('panelImages', 'imageWhat', 'CAPTURE', what);
+  choice('panelImages', 'imageWidth', 'WIDTH', wide);
+  choice('panelImages', 'imageInk', 'LINES AND TEXT', ink);
+  buttons('panelImages', ['SAVE IMAGES', saveImages], ['DIFFERENCE MAP', mapImage]);
+  note('panelImages', 'imageNote', 'PNG with transparent background. Hide what you do not need under 4 APPEARANCE first.');
 }
 
 // ------------------------------------------------------------------- place
@@ -281,7 +317,7 @@ async function load(req, keep = false) {
     if (id !== ticket) return;
     if (keep && old) ops = moved(ops, old, s);
     problem = ''; site = s; weather = w; request = req; state.cell = s.dx; state.place = req.name ?? 'own';
-    opened(!keep);
+    opened(!keep, old);
   } catch (e) {
     console.error(e);
     if (id !== ticket) return;
@@ -289,8 +325,8 @@ async function load(req, keep = false) {
   }
 }
 
-function opened(fresh) {
-  chosen = null; masks = null; maps = {}; why = null; sectionPoints = null; frame = 0; geo = null; goal = null; runs = { now: null, plan: null };
+function opened(fresh, old = null) {
+  chosen = null; masks = null; maps = {}; why = null; frame = 0; overlayKey = ''; geo = null; goal = null; runs = { now: null, plan: null };
   variants = []; // figures of another area or cell size cannot be compared
   if (fresh) { observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
   if (state.pick === 'one' || (state.pick === 'group' && state.place !== 'feldis')) state.pick = 'captured';
@@ -298,7 +334,12 @@ function opened(fresh) {
   site.lo = lo; site.hi = hi;
   if (fresh) { state.low = Math.floor(lo / 10) * 10; state.high = Math.ceil(hi / 10) * 10; state.minArea = +Math.max(0.05, (site.nx * site.ny * site.dx ** 2) / 4e7).toPrecision(2); }
   const group = groupSprings();
-  if (group.length && fresh) state.section = Math.round((100 * group.reduce((a, i) => a + site.springs[i].n - site.N, 0)) / group.length / (site.ny * site.dx));
+  if (old && !fresh) { sec.x += old.E - site.E; sec.y += old.N - site.N; }
+  if (fresh || !insideAt(sec.x, sec.y)) {
+    const mean = (k, o) => group.reduce((a, i) => a + site.springs[i][k] - o, 0) / group.length;
+    sec = { x: 0.5 * site.nx * site.dx, y: group.length ? mean('n', site.N) : 0.5 * site.ny * site.dx, half: null }; state.azimuth = 90;
+  }
+  syncShift();
   state.version = 'now';
   rebuildGeo(); fit(); syncAll(); calculate(true);
 }
@@ -438,19 +479,19 @@ function rebuildGeo() {
   geo = { site: s, traits: T, to: T.to, order: T.order, valid, cellOf, weights: View.weights(F.nx, F.ny, F.fold, s.nx, s.inside), deep: new Float32Array(valid.length), rgb: new Float32Array(3 * s.nx * s.ny) };
   view.exaggeration = state.exaggeration;
   view.build({ nx: F.nx, ny: F.ny, dx: F.dx, z: F.z, valid, fold: F.fold, springs: s.springs, drops: 6000 });
-  view.buildStreams(T.to, s.nx, s.inside);
+  view.buildStreams(T.to, s.nx, s.inside); view.buildContours(valid); overlayKey = '';
   maps = {}; if (chosen) choose(chosen); drops.above.length = drops.below.length = 0;
   drawWorks(); if (state.cut) cut();
 }
 
 function cut() {
-  if (!state.cut) { view.setCut(geo.valid); return; }
+  overlayKey = '';
+  if (!state.cut) { view.setCut(geo.valid); view.buildContours(geo.valid); return; }
   const [[ax, ay], [bx, by]] = sectionLine(), F = geo.site.fine, v = geo.valid.slice();
   for (let c = 0; c < v.length; c++) { const x = ((c % F.nx) + 0.5) * F.dx, y = (Math.floor(c / F.nx) + 0.5) * F.dx; if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) v[c] = 0; }
-  view.setCut(v);
+  view.setCut(v); view.buildContours(v);
 }
 
-const HUES = Array.from({ length: 24 }, (_, i) => { const h = (i * 0.381966) % 1, f = (k) => { const x = (k + h * 12) % 12; return 0.52 - 0.15 * Math.max(-1, Math.min(x - 3, 9 - x, 1)); }; return [f(0), f(8), f(4)]; });
 function sheds() {
   if (maps.sheds) return maps.sheds;
   const { to, order, traits: T } = geo, label = new Int32Array(to.length).fill(-1); let next = 0;
@@ -501,32 +542,64 @@ function ranked(v, cells) {
 
 function groundColours(r, f) {
   const s = geo.site, n = s.nx * s.ny, out = geo.rgb, t = [0, 0, 0], G = state.ground, set = (c, v) => { out[3 * c] = v[0]; out[3 * c + 1] = v[1]; out[3 * c + 2] = v[2]; };
-  const grey = [0.44, 0.43, 0.41];
+  const grey = COLOURS.land;
   if (G === 'latency' && maps.latencyFrame !== f) { maps.latency = latency(s, params(), f.depth); maps.latencyFrame = f; }
   if (G === 'suit' && !maps.suit) { const w = new Float32Array(n), d = new Float32Array(n), m = r.frames.length; for (const q of r.frames) for (let c = 0; c < n; c++) { w[c] += q.run[c] / m; d[c] += q.depth[c] / m; } maps.suit = ranked(suitability(s, d, w, geo.traits), geo.order); }
-  const D = G === 'diff' ? difference() : null, L = G === 'sheds' ? sheds() : null, M = MEASURES[state.measure];
+  const D = G === 'diff' ? difference() : null, M = MEASURES[state.measure];
   for (const c of geo.order) {
     if (G === 'table') ramp('depth', Math.sqrt(f.depth[c] / 100 / 60), t);
     else if (G === 'soil') ramp('water', f.soil[c] / 255, t);
-    else if (G === 'stress') { const v = f.stress[c] / 255; t[0] = 0.33 + 0.55 * v; t[1] = 0.46 - 0.18 * v; t[2] = 0.30 - 0.14 * v; }
+    else if (G === 'stress') ramp('stress', f.stress[c] / 255, t);
     else if (G === 'recharge') ramp('recharge', Math.sqrt(f.recharge[c] / 100 / 12), t);
     else if (G === 'snow') ramp('snow', Math.sqrt(f.snow[c] / 500), t);
     else if (G === 'latency') ramp('depth', (Math.log10(Math.max(0.1, maps.latency.years[c])) + 1) / 3, t);
-    else if (G === 'suit') { const v = Math.pow(maps.suit[c], 3); t[0] = 0.27 + 0.05 * v; t[1] = 0.26 + 0.62 * v; t[2] = 0.25 + 0.42 * v; if (s.slide?.[c]) { t[0] = 0.5; t[1] = 0.28; t[2] = 0.24; } }
+    else if (G === 'suit') { ramp('suit', Math.pow(maps.suit[c], 3), t); if (s.slide?.[c]) { set(c, COLOURS.slide); continue; } }
     else if (G === 'diff') { const d = D ? D.map[c] : 0, m = Math.min(1, Math.sqrt(Math.abs(d) / M.scale)), k = d * (M.wet || 1) > 0 ? COLOURS.up : COLOURS.down; for (let a = 0; a < 3; a++) t[a] = grey[a] * (1 - m) + k[a] * m; }
-    else if (G === 'sheds') { set(c, L[c] < 0 ? [0.3, 0.3, 0.3] : HUES[L[c] % HUES.length]); continue; }
     else if (G === 'cover') { set(c, COVER_COLOUR[s.cover[c]]); continue; }
     else if (G === 'geology') { set(c, GEO_RGB[s.looseName[c] ?? s.rockName[c]] ?? grey); continue; }
     else { set(c, grey); continue; }
     set(c, t);
   }
-  if (masks && state.masks) for (const [m, k] of [[masks.under, COLOURS.under], [masks.surface, COLOURS.surface]]) if (m) for (let c = 0; c < n; c++) if (m[c]) for (let a = 0; a < 3; a++) out[3 * c + a] = out[3 * c + a] * 0.5 + k[a] * 0.5;
-  const sharp = ['sheds', 'cover', 'geology'].includes(G), { at, w } = geo.weights, cellOf = geo.cellOf;
+  if (state.snowy && G !== 'snow') for (const c of geo.order) { const k = 0.85 * Math.min(1, f.snow[c] / 60); for (let a = 0; a < 3; a++) out[3 * c + a] += k * (0.98 - out[3 * c + a]); }
+  const sharp = ['cover', 'geology'].includes(G), { at, w } = geo.weights, cellOf = geo.cellOf;
+  let kinds = null;
+  if (sharp && maps.kindsOf !== G) { // smooth borders between the classes
+    const names = [...new Set(s.looseName.map((v, c) => v ?? s.rockName[c]))], label = Int32Array.from({ length: n }, (_, c) => (!s.inside[c] ? -1 : G === 'cover' ? s.cover[c] : names.indexOf(s.looseName[c] ?? s.rockName[c])));
+    const first = new Map(); label.forEach((l, c) => { if (l >= 0 && !first.has(l)) first.set(l, c); }); maps.kinds = { fine: regions(label, s.nx, s.ny, s.fine.fold).fine, colour: new Map([...first].map(([l, c]) => [l, G === 'cover' ? COVER_COLOUR[l] : GEO_RGB[names[l]] ?? grey])) }; maps.kindsOf = G;
+  }
+  if (sharp && !state.snowy) kinds = maps.kinds;
   return (c, o) => {
+    if (kinds && kinds.fine[c] >= 0) { const k = kinds.colour.get(kinds.fine[c]); o[0] = k[0]; o[1] = k[1]; o[2] = k[2]; return; }
     if (sharp) { const q = 3 * cellOf(c); o[0] = out[q]; o[1] = out[q + 1]; o[2] = out[q + 2]; return; }
     o[0] = o[1] = o[2] = 0;
     for (let e = 4 * c; e < 4 * c + 4; e++) { const k = w[e]; if (k) { const q = 3 * at[e]; o[0] += k * out[q]; o[1] += k * out[q + 1]; o[2] += k * out[q + 2]; } }
   };
+}
+
+/** Watersheds to draw as surfaces: areas on the fine grid, their colours and outlines. */
+let overlay = [], overlayKey = '', overlayAt = 0;
+function areas(r, f) {
+  const s = geo.site, on = picked(s), mode = state.sheds === 'springs' && chosen && masks ? 'chosen' : state.sheds, moving = mode === 'springs' && state.shedKind === 'under';
+  const key = [mode, state.shedKind, state.minArea, chosen?.cell, chosen?.kind, on.length, on[0], state.version, state.cut, state.exaggeration, moving ? f.day : ''].join();
+  // The border of a groundwater catchment moves slowly: twice a second is enough while playing.
+  if (key === overlayKey || (playing && overlayKey && performance.now() - overlayAt < 500)) return;
+  overlayKey = key; overlayAt = performance.now();
+  const F = s.fine, make = (label, colour) => ({ ...regions(label, s.nx, s.ny, F.fold), colour }), of = (m) => Int32Array.from(m, (v) => (v ? 0 : -1));
+  if (mode === 'none' || (mode === 'springs' && !on.length)) overlay = [];
+  else if (mode === 'all') overlay = [make(sheds(), (l) => PASTELS[l % PASTELS.length])];
+  else if (mode === 'chosen') overlay = [...(masks.under ? [make(of(masks.under), () => COLOURS.under)] : []), make(of(masks.surface), () => COLOURS.surface)];
+  else {
+    const sources = on.map((i) => ({ cell: s.springs[i].cell, id: i })); let to = geo.to, order = geo.order;
+    if (moving) { const h = new Float64Array(s.z.length); for (const c of geo.order) h[c] = s.z[c] - f.depth[c] / 100; ({ to, order } = headDrainage(h, geo.order, s.nx, s.ny, s.inside)); }
+    overlay = [make(feeders(to, order, sources), (l) => PASTELS[on.indexOf(l) % PASTELS.length])];
+  }
+  view.setSegments(view.outlines, overlay.flatMap((o) => { const q = []; for (let i = 0; i < o.lines.length; i += 4) if (drawable(o.lines, i) && drawable(o.lines, i + 2)) q.push(o.lines[i], o.lines[i + 1], o.lines[i + 2], o.lines[i + 3]); return q; }), s.dx, 0.13);
+}
+const drawable = (l, i) => { const F = geo.site.fine, a = Math.floor(l[i] * F.fold), b = Math.floor(l[i + 1] * F.fold); return a >= 0 && b >= 0 && a < F.nx && b < F.ny && !!view.valid[a + b * F.nx]; };
+function painted(base) {
+  if (!state.fills || !overlay.length) return base;
+  const strong = state.ground === 'plain' ? 0.72 : 0.5;
+  return (c, o) => { base(c, o); for (const { fine, colour } of overlay) { const l = fine[c]; if (l < 0) continue; const k = colour(l); for (let a = 0; a < 3; a++) o[a] += strong * (k[a] - o[a]); } };
 }
 
 function flowsAt(r, f) { // mean of the days of a state
@@ -542,16 +615,21 @@ function paint() {
   const s = geo.site, { at, w } = geo.weights, deep = geo.deep;
   if (state.table) for (let c = 0; c < deep.length; c++) { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; deep[c] = v / 100; }
   const flow = flowsAt(r, f), big = Math.max(20, ...flow), on = new Set(picked(s));
-  view.update({
-    colour: groundColours(r, f), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table,
-    springs: s.springs.map((q, i) => ({ x: q.e - s.E, y: q.n - s.N, show: state.dots && q.kind !== 'ditch' && !!view.valid[view.fineOf(q.cell)], size: 0.34 + 0.9 * Math.sqrt(flow[i] / big), colour: flow[i] > 0.5 ? (on.has(i) ? COLOURS.spring : [0.22, 0.5, 0.66]) : on.has(i) ? COLOURS.dry : [0.55, 0.28, 0.24] }))
-  });
+  areas(r, f);
+  view.update({ colour: painted(groundColours(r, f)), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
+  view.setSymbols(view.dots, s.springs.map((q, i) => {
+    const runs_ = flow[i] > 0.5, mine = on.has(i), show = q.kind !== 'ditch' && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
+    return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? 17 + 13 * Math.sqrt(flow[i] / big) : 11) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
+  }));
   let most = 1; for (const c of geo.order) if (f.run[c] > most) most = f.run[c];
   view.setStreams(f.run, Math.max(5, most), state.streams);
-  view.setRing(chosen ? { x: chosen.x, y: chosen.y } : null);
+  if (view.contours) view.contours.visible = state.contourLines && state.opacity > 5;
+  view.outlines.visible = state.borders; view.works.visible = state.drawn;
+  if (state.cut && sec.moved) { sec.moved = false; cut(); }
   if (drops.frame !== f) { drops.frame = f; drops.head = null; }
-  view.sectionLine.visible = state.showSection && !film; if (state.showSection) view.drape(view.sectionLine, sectionLine());
-  if (film) view.ring.visible = false;
+  const lined = state.secLine && !film; view.sectionLine.visible = lined; if (lined) view.drape(view.sectionLine, sectionLine());
+  const [P, Q] = sectionLine(), handle = (p) => ({ x: p[0], y: p[1], size: 15, kind: SYMBOL.handle, colour: COLOURS.ink });
+  view.setSymbols(view.marks, [...(lined && !tool ? [handle(P), { ...handle([(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]), size: 20 }, handle(Q)] : []), ...(chosen?.kind === 'point' && !film ? [{ x: chosen.x, y: chosen.y, size: 22, kind: SYMBOL.mark, colour: COLOURS.dry }] : [])]);
   compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
 }
 
@@ -577,13 +655,15 @@ function moveDrops(now) {
       while (p.t >= 1) { p.t -= 1; if (to[p.c] >= 0) p.c = to[p.c]; else p.life = 0; if (list === drops.below && drops.exit[p.c]) p.life = 0; }
       if (p.life <= 0) { const c = spawn(); if (c < 0) continue; p.c = c; p.t = 0; p.life = 4 + Math.random() * 8; }
       const a = p.c, b = to[a]; if (b < 0) { p.life = 0; continue; }
-      const x = ((a % nx) + 0.5 + p.t * ((b % nx) - (a % nx))) * dx, y = (Math.floor(a / nx) + 0.5 + p.t * (Math.floor(b / nx) - Math.floor(a / nx))) * dx;
       if (!view.valid[view.fineOf(a)]) continue;
-      out[k++] = x; out[k++] = y; out[k++] = height(x, y, a, b, p.t);
+      for (const t of [p.t, Math.max(0, p.t - 0.38)]) {
+        const [x, y] = list === drops.above ? view.along(a, t) : [((a % nx) + 0.5 + t * ((b % nx) - (a % nx))) * dx, (Math.floor(a / nx) + 0.5 + t * (Math.floor(b / nx) - Math.floor(a / nx))) * dx];
+        out[k++] = x; out[k++] = y; out[k++] = height(x, y, a, b, t);
+      }
     }
-    return k / 3;
+    return k / 6;
   };
-  go.out = drops.out ??= new Float32Array(18000);
+  go.out = drops.out ??= new Float32Array(36000);
   const A = state.above ? Math.min(3500, drops.wet.length * 3) : 0;
   const rnd = (l) => l[(Math.random() * l.length) | 0] ?? -1;
   view.setDrops('above', go.out, go(drops.above, geo.to, A, 7, () => { for (let k = 0; k < 6; k++) { const c = rnd(drops.wet); if (c < 0 || Math.random() < Math.sqrt(f.run[c] / 8) + 0.05) return c; } return rnd(drops.wet); }, (x, y) => view.heightAt(x, y)));
@@ -611,13 +691,47 @@ function step(k) {
 
 // ----------------------------------------------------------------- section
 
+const insideAt = (x, y) => { const i = Math.floor(x / site.dx), j = Math.floor(y / site.dx); return i >= 0 && j >= 0 && i < site.nx && j < site.ny && !!site.inside[i + j * site.nx]; };
+const heading = () => { const a = (state.azimuth * Math.PI) / 180; return [Math.sin(a), Math.cos(a)]; };
+/** Line through the point `sec` in the direction `azimuth`, to the edge of the model or of a set length. */
 function sectionLine() {
-  if (sectionPoints) return sectionPoints;
-  const s = site, W = s.nx * s.dx, y = (state.section / 100) * s.ny * s.dx, j = Math.min(s.ny - 1, Math.floor(y / s.dx));
-  let a = 0, b = s.nx - 1; while (a < b && !s.inside[a + j * s.nx]) a++; while (b > a && !s.inside[b + j * s.nx]) b--;
-  if (a >= b) return [[0, y], [W, y]];
-  return [[(a + 0.5) * s.dx, y], [(b + 0.5) * s.dx, y]];
+  const [u, v] = heading(), reach = (s) => { if (sec.half) return s * sec.half; const d = 0.25 * site.dx; let t = 0; while (insideAt(sec.x + s * u * (t + d), sec.y + s * v * (t + d))) t += d; return s * Math.max(t, site.dx); };
+  return [reach(-1), reach(1)].map((t) => [sec.x + t * u, sec.y + t * v]);
 }
+const extent = () => Math.max(site.nx, site.ny) * site.dx;
+/** The slider MOVE SIDEWAYS measures from the middle of the model, across the line. */
+function syncShift() { const [u, v] = heading(); state.shift = Math.round((100 * (-(sec.x - 0.5 * site.nx * site.dx) * v + (sec.y - 0.5 * site.ny * site.dx) * u)) / extent()); }
+function moveSection() {
+  const [u, v] = heading(), X = 0.5 * site.nx * site.dx, Y = 0.5 * site.ny * site.dx, along = (sec.x - X) * u + (sec.y - Y) * v, d = (state.shift / 100) * extent();
+  const x = X + along * u - d * v, y = Y + along * v + d * u;
+  if (insideAt(x, y)) { sec.x = x; sec.y = y; } else if (insideAt(X - d * v, Y + d * u)) { sec.x = X - d * v; sec.y = Y + d * u; } else syncShift();
+}
+function sectionChanged() { syncShift(); fields.azimuth.sync(); fields.shift.sync(); sec.moved = true; redraw(); }
+function setSection(a, b) {
+  state.azimuth = (Math.round((Math.atan2(b[0] - a[0], b[1] - a[1]) * 1800) / Math.PI) / 10 + 360) % 360;
+  sec = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, half: Math.max(site.dx, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) }; sectionChanged();
+}
+
+/** Ground, water and deposits along the section. count: points in it. */
+function profile(r, f, count) {
+  const s = r.site, [[ax, ay], [bx, by]] = sectionLine(), col = [];
+  for (let q = 0; q <= count; q++) {
+    const x = ax + ((bx - ax) * q) / count, y = ay + ((by - ay) * q) / count, u = x / s.dx - 0.5, v = y / s.dx - 0.5, i = Math.floor(u), j = Math.floor(v), p = u - i, k = v - j, C4 = [];
+    let sum = 0;
+    for (const [a, b, m] of [[i, j, (1 - p) * (1 - k)], [i + 1, j, p * (1 - k)], [i, j + 1, (1 - p) * k], [i + 1, j + 1, p * k]]) { const c = a + b * s.nx; if (a >= 0 && b >= 0 && a < s.nx && b < s.ny && s.inside[c] && m > 0) { C4.push([c, m]); sum += m; } }
+    if (!sum) { col.push(null); continue; }
+    const z = view.heightAt(x, y, s.fine.z), mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
+    col.push({ z, C4, sum, depth: mix((c) => f.depth[c] / 100), snow: mix((c) => f.snow[c]), loose: mix((c) => s.thickness[c]) });
+  }
+  return col;
+}
+/** Springs close to the section: position along it from 0 to 1. */
+function springsAlong(s) {
+  const [[ax, ay], [bx, by]] = sectionLine(), len = Math.hypot(bx - ax, by - ay), reach = Math.max(1.5 * s.dx, 0.02 * len), out = [];
+  s.springs.forEach((q, i) => { const x = q.e - s.E, y = q.n - s.N, t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len ** 2, d = Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / len; if (t >= 0 && t <= 1 && d <= reach && q.kind !== 'ditch') out.push({ i, t, q }); });
+  return out;
+}
+const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
 
 function canvasContext(canvas) {
   const w = canvas.clientWidth, h = canvas.clientHeight, r = film?.width && canvas.id !== 'years' ? film.width / w : Math.min(devicePixelRatio, 2);
@@ -625,61 +739,52 @@ function canvasContext(canvas) {
   const g = canvas.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
   return { g, w, h };
 }
-const inks = () => { const dark = film && state.ink === 'dark'; return { ink: dark ? '#333' : '#b8b8b8', strong: dark ? '#111' : '#f2f2f2', faint: dark ? 'rgba(0,0,0,.13)' : 'rgba(255,255,255,.09)' }; };
+const inks = () => { const dark = film ? film.ink === 'dark' : state.theme === 'paper'; return dark ? { ink: '#5d5a52', strong: '#26282c', faint: 'rgba(60,50,35,.14)' } : { ink: '#b9b6ae', strong: '#f1eee6', faint: 'rgba(255,255,255,.10)' }; };
 
 function drawSection(r, f) {
   if (!state.showSection) return;
   const { g, w, h } = canvasContext($('sectionCanvas')), { ink, strong, faint } = inks();
-  const s = geo.site, F = s.fine, [[ax, ay], [bx, by]] = sectionLine(), len = Math.hypot(bx - ax, by - ay);
-  const L0 = 52, R0 = w - 12, T0 = 26, B0 = h - 18, n = Math.max(2, Math.round((R0 - L0) / 1.5));
-  const col = []; let lo = Infinity, hi = -Infinity;
-  for (let q = 0; q <= n; q++) {
-    const x = ax + ((bx - ax) * q) / n, y = ay + ((by - ay) * q) / n, u = x / s.dx - 0.5, v = y / s.dx - 0.5, i = Math.floor(u), j = Math.floor(v), p = u - i, k = v - j, C4 = [];
-    let sum = 0;
-    for (const [a, b, m] of [[i, j, (1 - p) * (1 - k)], [i + 1, j, p * (1 - k)], [i, j + 1, (1 - p) * k], [i + 1, j + 1, p * k]]) { const c = a + b * s.nx; if (a >= 0 && b >= 0 && a < s.nx && b < s.ny && s.inside[c] && m > 0) { C4.push([c, m]); sum += m; } }
-    if (!sum) { col.push(null); continue; }
-    const z = view.heightAt(x, y, F.z), mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
-    col.push({ z, C4, sum, depth: mix((c) => f.depth[c] / 100), snow: mix((c) => f.snow[c]), loose: mix((c) => s.thickness[c]) });
-    lo = Math.min(lo, z); hi = Math.max(hi, z);
-  }
+  const s = geo.site, [[ax, ay], [bx, by]] = sectionLine(), len = Math.hypot(bx - ax, by - ay);
+  const L0 = 56, R0 = w - 12, T0 = 28, B0 = h - 18, n = Math.max(2, Math.round((R0 - L0) / 1.5));
+  const col = profile(r, f, n); let lo = Infinity, hi = -Infinity; for (const c of col) if (c) { lo = Math.min(lo, c.z); hi = Math.max(hi, c.z); }
   if (!Number.isFinite(lo)) return;
   // The ground profile keeps its shape, the depth below it is stretched.
   const X = (q) => L0 + (q / n) * (R0 - L0);
   let k = (B0 - T0) / (hi - lo + 10), deep = 0;
   for (let e = 0; e < 4; e++) { deep = Math.min(0.55 * (B0 - T0), Math.max(26, DEPTH * k * state.stretch * 0.6)); k = (B0 - T0 - deep) / Math.max(1, hi - lo); }
   const Y = (z) => B0 - deep - (z - lo) * k, D = (d) => deep * Math.pow(d / DEPTH, 0.6);
-  const rgb = [], wide = (R0 - L0) / n + 0.6;
+  const rgb = [], W = Math.min(devicePixelRatio, 2), edge = (q) => Math.round(X(q) * W) / W; // whole pixels, so that no seams show
   for (let q = 0; q <= n; q++) {
     const c = col[q]; if (!c) continue;
+    const x0 = edge(q - 0.5), wide = edge(q + 0.5) - x0;
     for (let l = 0; l < LAYERS; l++) {
       const t = c.C4.reduce((a, [e, m]) => a + m * f.sat[e * LAYERS + l], 0) / c.sum / 255;
       ramp('water', EDGES[l] >= c.depth ? 1 : 0.82 * t, rgb); g.fillStyle = css(rgb);
-      const y0 = Y(c.z) + D(EDGES[l]); g.fillRect(X(q), y0, wide, Y(c.z) + D(EDGES[l + 1]) - y0 + 0.5);
+      const y0 = Y(c.z) + D(EDGES[l]); g.fillRect(x0, y0, wide, Y(c.z) + D(EDGES[l + 1]) - y0 + 0.5);
     }
-    if (c.depth < DEPTH) { g.fillStyle = 'rgb(26,82,170)'; const y = Y(c.z) + D(c.depth); g.fillRect(X(q), y, wide, Y(c.z) + D(DEPTH) - y); }
-    if (c.snow > 5) { g.fillStyle = '#fff'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(X(q), Y(c.z) - t, wide, t); }
+    if (c.depth < DEPTH) { g.fillStyle = css(COLOURS.run); const y = Y(c.z) + D(c.depth); g.fillRect(x0, y, wide, Y(c.z) + D(DEPTH) - y); }
+    if (c.snow > 5) { g.fillStyle = '#fdfdfb'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(x0, Y(c.z) - t, wide, t); }
   }
   const path = (fn) => { g.beginPath(); let pen = false; col.forEach((c, q) => { if (!c) { pen = false; return; } const y = fn(c); if (pen) g.lineTo(X(q), y); else g.moveTo(X(q), y); pen = true; }); };
-  path((c) => Y(c.z) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(255,225,170,.75)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
-  path((c) => Y(c.z) + D(Math.min(DEPTH, c.depth))); g.strokeStyle = '#8fdcff'; g.lineWidth = 1.6; g.stroke();
+  path((c) => Y(c.z) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(120,84,48,.8)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
+  path((c) => Y(c.z) + D(Math.min(DEPTH, c.depth))); g.strokeStyle = '#2b557a'; g.lineWidth = 1.4; g.stroke();
   path((c) => Y(c.z)); g.strokeStyle = strong; g.lineWidth = 1.5; g.stroke();
   // Springs close to the line
-  const flow = flowsAt(r, f), reach = Math.max(1.5 * s.dx, 0.02 * len);
-  s.springs.forEach((q, i) => {
-    const x = q.e - s.E, y = q.n - s.N, t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len ** 2, d = Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / len;
-    if (t < 0 || t > 1 || d > reach || q.kind === 'ditch') return;
-    const c = col[Math.round(t * n)]; if (!c) return;
-    g.beginPath(); g.arc(X(t * n), Y(c.z) - 5, 3.6, 0, 7); g.fillStyle = css(flow[i] > 0.5 ? COLOURS.spring : COLOURS.dry); g.fill();
-  });
-  g.font = '600 9px Inter, system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right'; g.fillStyle = ink;
+  const flow = flowsAt(r, f), on = new Set(picked(s));
+  for (const { i, t } of springsAlong(s)) {
+    const c = col[Math.round(t * n)], runs_ = flow[i] > 0.5, mine = on.has(i); if (!c || !(mine ? state.dots : state.others) || (!runs_ && !state.dryOnes)) continue;
+    const x = X(t * n), y = Y(c.z) - 3, k = mine ? 1 : 0.7;
+    g.beginPath(); g.moveTo(x, y - 12 * k); g.bezierCurveTo(x + 1.5 * k, y - 8 * k, x + 4 * k, y - 6 * k, x + 4 * k, y - 4 * k); g.arc(x, y - 4 * k, 4 * k, 0, Math.PI); g.bezierCurveTo(x - 4 * k, y - 6 * k, x - 1.5 * k, y - 8 * k, x, y - 12 * k); g.closePath();
+    const colour = css(runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry); g.fillStyle = runs_ ? colour : css(COLOURS.paper); g.strokeStyle = runs_ ? css(COLOURS.paper) : colour; g.lineWidth = 1; g.fill(); g.stroke();
+  }
+  g.font = '500 9px ' + FONT; g.textBaseline = 'middle'; g.textAlign = 'right'; g.fillStyle = ink;
   const step = nice((hi - lo) / 3 || 1);
   for (let z = Math.ceil(lo / step) * step; z <= hi; z += step) { const y = Y(z); if (y < T0) break; g.fillStyle = faint; g.fillRect(L0, y, R0 - L0, 1); g.fillStyle = ink; g.fillText(fmt(z), L0 - 7, y); }
   // Scale of the stretched depth, hanging from the first column.
   const c0 = col.find(Boolean), q0 = col.indexOf(c0); g.textAlign = 'left';
-  for (const d of [2, 10, 40, 90]) { const y = Y(c0.z) + D(d); g.fillStyle = '#fff'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, y); }
+  for (const d of [2, 10, 40, 90]) { const y = Y(c0.z) + D(d); g.fillStyle = '#fbf7ee'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, Math.min(y, B0 - 5)); }
   g.fillStyle = strong; g.textBaseline = 'middle';
-  const dir = Math.abs(bx - ax) > Math.abs(by - ay) ? (bx > ax ? ['W', 'E'] : ['E', 'W']) : by > ay ? ['S', 'N'] : ['N', 'S'];
-  g.fillText(`SECTION ${dir[0]} – ${dir[1]} · ${fmt(len)} m · HEIGHTS × ${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED TO SHOW 90 m · DASHED: LOOSE GROUND ENDS`, 10, 13);
+  g.fillText(`SECTION ${compass(state.azimuth + 180)}–${compass(state.azimuth)} · ${fmt(len)} m · HEIGHTS ×${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED, 90 m · DASHED: LOOSE GROUND ENDS`, 10, 13);
   g.textAlign = 'center'; g.fillStyle = ink; for (let q = 0; q <= 4; q++) g.fillText(fmt((len * q) / 4) + (q === 4 ? ' m' : ''), Math.min(R0 - 16, X((q * n) / 4)), h - 8);
 }
 
@@ -694,8 +799,8 @@ function running(v, a) {
   v.meanOf = a; v.meanN = n; return (v.mean10 = out);
 }
 function drawChart() {
-  const r = runs.now; if (!r) return;
-  const { g, w, h } = canvasContext($('chartCanvas')), { ink, strong, faint } = inks(), total = r.total, L0 = 46, R0 = w - 12, T0 = 24, B0 = h - 17;
+  const r = runs.now; if (!r || !state.showChart) return;
+  const { g, w, h } = canvasContext($('chartCanvas')), { ink, strong, faint } = inks(), total = r.total, L0 = 56, R0 = w - 12, T0 = 24, B0 = h - 17;
   axis.x0 = L0; axis.x1 = R0; axis.total = total;
   const X = (d) => L0 + ((d - r.from) / total) * (R0 - L0), n = Math.round(R0 - L0), K = state.chart;
   const data = (v) => {
@@ -716,14 +821,14 @@ function drawChart() {
   const M = (r.months ??= { map: new Map(), n: 0 }), month = M.map; for (; M.n < r.n; M.n++) { const d = M.n, m = isoOf(r.from + d).slice(0, 7), q = month.get(m) ?? month.set(m, [r.from + d, 0]).get(m); q[1] += r.days[d * C]; }
   const long = total > 40 * 365; let bars = month;
   if (long) { bars = new Map(); for (const [k, [d, p]] of month) { const q = bars.get(k.slice(0, 4)) ?? bars.set(k.slice(0, 4), [d, 0]).get(k.slice(0, 4)); q[1] += p / 12; } }
-  g.fillStyle = 'rgba(150,190,215,.30)'; for (const [, [d, p]] of bars) { const y = Math.min(1, p / 300) * (B0 - T0) * 0.7; g.fillRect(X(d), T0, Math.max(1, X(d + (long ? 330 : 29)) - X(d)), y); }
-  if (run.to > run.measured) { g.fillStyle = 'rgba(255,228,92,.07)'; g.fillRect(X(run.measured), T0 - 4, R0 - X(run.measured), B0 - T0 + 4); }
-  g.font = '600 9px Inter, system-ui, sans-serif'; g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(98,140,165,.32)'; for (const [, [d, p]] of bars) { const y = Math.min(1, p / 300) * (B0 - T0) * 0.7; g.fillRect(X(d), T0, Math.max(1, X(d + (long ? 330 : 29)) - X(d)), y); }
+  if (run.to > run.measured) { g.fillStyle = 'rgba(190,140,60,.10)'; g.fillRect(X(run.measured), T0 - 4, R0 - X(run.measured), B0 - T0 + 4); }
+  g.font = '500 9px ' + FONT; g.textBaseline = 'middle';
   const y0 = +isoOf(r.from).slice(0, 4), y1 = +isoOf(r.from + total).slice(0, 4), every = Math.max(1, Math.ceil((y1 - y0) / (n / 46)));
   g.textAlign = 'left'; for (let y = y0; y <= y1; y++) { const x = X(dayNumber(`${y}-01-01`)); if (x < L0) continue; g.fillStyle = faint; g.fillRect(x, T0, 1, B0 - T0); if ((y - y0) % every === 0 && x < R0 - 24) { g.fillStyle = ink; g.fillText(y, x + 3, h - 8); } }
   g.textAlign = 'right'; const marks = root ? [0.06, 0.3, 1].map((v) => nice(hi * v * 0.8)) : [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi]; g.fillStyle = ink; for (const v of marks) g.fillText(fmt(v), L0 - 6, Y(v));
   const line = (a, from, colour, width, dash = []) => { if (!a?.length) return; g.beginPath(); const sx = total / n; for (let x = 0; x <= n; x++) { const i = Math.round(x * sx) - (from - r.from); if (i < 0 || i >= a.length) continue; const y = Y(meanOf(a, i, i + Math.floor(sx) - 1)); if (g.pen) g.lineTo(L0 + x, y); else g.moveTo(L0 + x, y); g.pen = true; } g.pen = false; g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash); g.stroke(); g.setLineDash([]); };
-  if (why?.done && K === 'springs') { const l = picked(site), ns = site.springs.length; for (const [k, c] of [['rain', '#9bf2a0'], ['warmth', '#ff9a6b']]) { const v = why.result[k], a = new Float32Array(v.flows.length / ns); for (let d = 0; d < a.length; d++) for (const i of l) a[d] += v.flows[d * ns + i]; line(a, v.from, c, 1.4, [4, 3]); } }
+  if (why?.done && K === 'springs') { const l = picked(site), ns = site.springs.length; for (const [k, c] of [['rain', '#7c9a66'], ['warmth', '#c4714e']]) { const v = why.result[k], a = new Float32Array(v.flows.length / ns); for (let d = 0; d < a.length; d++) for (const i of l) a[d] += v.flows[d * ns + i]; line(a, v.from, c, 1.4, [4, 3]); } }
   if (long) {
     // Single years faint, means of ten years strong.
     g.globalAlpha = 0.38; line(A, r.from, css(NOW), 1); line(P, r.from, css(PLAN), 1); g.globalAlpha = 1;
@@ -731,22 +836,22 @@ function drawChart() {
   } else { line(A, r.from, css(NOW), 1.7); line(P, r.from, css(PLAN), 1.5); }
   if (K === 'springs') {
     if (state.demand) { g.setLineDash([2, 4]); g.strokeStyle = strong; g.lineWidth = 1; g.beginPath(); g.moveTo(L0, Y(state.demand)); g.lineTo(R0, Y(state.demand)); g.stroke(); g.setLineDash([]); const s = supply(A, state.demand, state.tank).short; g.fillStyle = css(COLOURS.dry); for (let d = 0; d < s.length; d++) if (s[d]) g.fillRect(X(r.from + d), B0 - 3, 1.2, 3); }
-    for (const [d, v] of observed) { g.beginPath(); g.arc(X(d), Y(v), 3, 0, 7); g.fillStyle = '#ff9a3d'; g.fill(); }
+    for (const [d, v] of observed) { g.beginPath(); g.arc(X(d), Y(v), 3, 0, 7); g.fillStyle = '#c46f2a'; g.fill(); }
   }
   const f = shownFrame(); if (f) { g.fillStyle = strong; g.fillRect(X(f.day), T0 - 4, 1.2, B0 - T0 + 4); }
   g.textAlign = 'left'; let x = 10; const word = (t, c) => { g.fillStyle = c; g.fillText(t, x, 12); x += g.measureText(t).width + 12; };
   word({ springs: `YIELD m³/DAY · ${pickName()}`, groundwater: 'STORED GROUNDWATER, mm', runoff: 'RUNOFF, mm/DAY', deficit: 'WATER PLANTS LACK, mm/DAY, 30-DAY MEAN' }[K], strong);
-  word('— AS IT IS', css(NOW)); if (runs.plan) word('— DESIGN', css(PLAN)); if (why?.done && K === 'springs') { word('--- AVERAGE RAIN', '#9bf2a0'); word('--- AVERAGE WARMTH', '#ff9a6b'); }
-  if (observed.length && K === 'springs') word('● REPORTED', '#ff9a3d'); word(long ? '▮ RAIN PER YEAR · THICK LINES: MEAN OF TEN YEARS' : '▮ RAIN PER MONTH', 'rgba(150,190,215,.8)');
+  word('— AS IT IS', css(NOW)); if (runs.plan) word('— DESIGN', css(PLAN)); if (why?.done && K === 'springs') { word('--- AVERAGE RAIN', '#7c9a66'); word('--- AVERAGE WARMTH', '#c4714e'); }
+  if (observed.length && K === 'springs') word('● REPORTED', '#c46f2a'); word(long ? '▮ RAIN PER YEAR · THICK LINES: MEAN OF TEN YEARS' : '▮ RAIN PER MONTH', 'rgba(98,140,165,.95)');
 }
 
 function drawYears() {
   const canvas = $('years'); if (!canvas.clientWidth || !weather) return;
   const z = seedHeight(), all = (weather.table ??= yearTable(weather, z)), t = state.horizon === '0' ? all : (run.table ??= yearTable(run, z)), { g, w, h } = canvasContext(canvas), f = shownFrame(), now = f ? hydroYear(f.day) : 0;
   const hi = Math.max(...t.map((y) => y.p)), k = (w - 4) / t.length, m = all.reduce((a, y) => a + y.p, 0) / all.length, measured = all.at(-1).year;
-  t.forEach((y, i) => { const v = (y.p / hi) * (h - 20); g.fillStyle = y.year === now ? '#fff' : y.year > measured ? '#6d6a3c' : (all[i]?.rank_p ?? 9) <= 5 ? css(COLOURS.dry) : '#4d6f80'; g.fillRect(2 + i * k, h - 13 - v, Math.max(1, k - 1), v); });
+  t.forEach((y, i) => { const v = (y.p / hi) * (h - 20); g.fillStyle = y.year === now ? '#fff' : y.year > measured ? '#8a7b4e' : (all[i]?.rank_p ?? 9) <= 5 ? css(COLOURS.dry) : '#5d8095'; g.fillRect(2 + i * k, h - 13 - v, Math.max(1, k - 1), v); });
   const y = h - 13 - (m / hi) * (h - 20); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(2, y, w - 4, 1);
-  g.font = '600 9px Inter, system-ui, sans-serif'; g.fillStyle = '#8d8d8d'; g.textBaseline = 'middle'; t.forEach((q, i) => { if (q.year % (t.length > 80 ? 20 : 10) === 0) g.fillText(q.year, 2 + i * k, h - 5); });
+  g.font = '500 9px ' + FONT; g.fillStyle = '#8d8d8d'; g.textBaseline = 'middle'; t.forEach((q, i) => { if (q.year % (t.length > 80 ? 20 : 10) === 0) g.fillText(q.year, 2 + i * k, h - 5); });
   const F = now > measured ? t.find((q) => q.year === now) : null, T = all.find((q) => q.year === now) ?? all.at(-1), place = (n) => (n === 1 ? '' : `${n}. `);
   $('yearNote').textContent = F ? `Projected year ${F.year} at ${Math.round(z)} m: ${Math.round(F.p)} mm, ${F.t.toFixed(1)} °C. Measured mean ${Math.round(m)} mm. It repeats the real year ${run.years?.find((q) => q[0] === F.year)?.[1] ?? ''} in the climate of the projection.` : `Precipitation per hydrological year at ${Math.round(z)} m, October to September. ${T.year}: ${Math.round(T.p)} mm, ${place(T.rank_p)}driest of ${t.length}; ${T.t.toFixed(1)} °C, ${place(T.rank_t)}warmest. Mean ${Math.round(m)} mm. Red: the five driest.`;
 }
@@ -802,7 +907,7 @@ function compareNote() {
   const D = difference(), M = MEASURES[state.measure];
   if (!D) { $('compareNote').textContent = 'Draw a design first, or compare the shown date with today.'; return; }
   const [x, y] = M.wet < 0 ? ['more', 'less'] : ['higher', 'lower'], S = D.S;
-  $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (state.compare !== 'design' && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a horizon in THE NEXT 100 YEARS and move the timeline.' : '');
+  $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (state.compare !== 'design' && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a year under 2.2 and move the timeline.' : '');
 }
 
 /** Periods of thirty years: control and design side by side. */
@@ -827,22 +932,23 @@ function futureTable() {
 
 let legendKey = '';
 function legends() {
-  const key = [state.ground, state.measure, state.compare, !!masks && state.masks, state.below, state.showSection].join(); if (key === legendKey) return; legendKey = key;
+  const key = [state.ground, state.measure, state.compare, state.sheds, state.shedKind, state.fills, state.borders, !!masks, state.dots, state.others, state.dryOnes, state.faces, state.showSection, state.contourLines, view.contourStep].join(); if (key === legendKey) return; legendKey = key;
   const box = (name, bar, a, b, c) => { const l = el('div', { className: 'overlay-box legend' }, el('div', { textContent: name })), s = el('div', { className: 'legend-bar' }); s.style.background = bar; l.append(s, el('div', { className: 'color-legend-scale' }, el('span', { textContent: a }), el('span', { textContent: b }), el('span', { textContent: c }))); return l; };
   const keys = (items) => { const l = el('div', { className: 'overlay-box legend' }); items.forEach(([c, t]) => { const i = el('i'); i.style.background = c; l.append(el('div', { className: 'legend-key' }, i, t)); }); return l; };
   const G = state.ground, out = [], grad = (...c) => `linear-gradient(90deg, ${c.join(', ')})`;
   if (G === 'table') out.push(box('DEPTH TO WATER TABLE m', rampCss('depth'), 0, 15, 60));
   if (G === 'soil') out.push(box('SOIL MOISTURE', rampCss('water'), 'DRY', '', 'FULL'));
-  if (G === 'stress') out.push(box('PLANTS LACK WATER', grad('rgb(84 117 77)', 'rgb(224 71 41)'), 'NOTHING', '', 'ALL'));
+  if (G === 'stress') out.push(box('PLANTS LACK WATER', rampCss('stress'), 'NOTHING', '', 'ALL'));
   if (G === 'recharge') out.push(box('REACHING THE WATER TABLE mm/DAY', rampCss('recharge'), 0, 3, 12));
   if (G === 'snow') out.push(box('SNOW, AS WATER mm', rampCss('snow'), 0, 125, 500));
   if (G === 'latency') out.push(box('YEARS UNTIL IT COMES OUT', rampCss('depth'), '0.1', '3', '100'));
-  if (G === 'suit') out.push(box('HOLDING WATER HELPS', grad('rgb(69 66 64)', 'rgb(82 224 171)'), 'LITTLE', '', 'MOST'), keys([['rgb(128 71 61)', 'MAPPED SLIDE: NO ADDED WATER']]));
-  if (G === 'diff') { const M = MEASURES[state.measure], l = css(COLOURS.down), h = css(COLOURS.up), flip = M.wet < 0; out.push(box(`${M.label}, ${{ design: 'DESIGN − AS IT IS', time: 'SHOWN DATE − TODAY', both: 'DESIGN THEN − TODAY' }[state.compare]}`, grad(flip ? h : l, '#706e69', flip ? l : h), `−${M.scale} ${M.unit}`, 0, `+${M.scale} ${M.unit}`)); }
+  if (G === 'suit') out.push(box('HOLDING WATER HELPS', rampCss('suit'), 'LITTLE', '', 'MOST'), keys([[css(COLOURS.slide), 'MAPPED SLIDE: NO ADDED WATER']]));
+  if (G === 'diff') { const M = MEASURES[state.measure], l = css(COLOURS.down), h = css(COLOURS.up), flip = M.wet < 0; out.push(box(`${M.label}, ${{ design: 'DESIGN − AS IT IS', time: 'SHOWN DATE − TODAY', both: 'DESIGN THEN − TODAY' }[state.compare]}`, grad(flip ? h : l, css(COLOURS.land), flip ? l : h), `−${M.scale} ${M.unit}`, 0, `+${M.scale} ${M.unit}`)); }
   if (G === 'cover') out.push(keys(COVERS.map((c, i) => [css(COVER_COLOUR[i]), c.name.toUpperCase()])));
   if (G === 'geology') { const names = [...new Set(geo.order.length ? Array.from(geo.order, (c) => geo.site.looseName[c] ?? geo.site.rockName[c]) : [])].slice(0, 12); out.push(keys(names.map((k) => [GEO_COLOUR[k] ?? '#777', k.toUpperCase()]))); }
-  if (masks && state.masks) out.push(keys([[css(COLOURS.surface), 'SURFACE WATERSHED'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FLOWS HERE FROM']] : [])]));
-  if (state.showSection) out.push(box('GROUND ON THE CUT FACES', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
+  if ((state.fills || state.borders) && state.sheds !== 'none') out.push(keys(state.sheds === 'all' ? [[`linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`, `WATERSHEDS OVER ${fmt(state.minArea)} km²`]] : masks ? [[css(COLOURS.surface), 'WATERSHED ON THE SURFACE'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FLOWS HERE FROM']] : [])] : [[`linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`, state.shedKind === 'under' ? 'GROUND WHOSE WATER FEEDS EACH SPRING' : 'WATERSHED OF EACH SPRING']]));
+  if (state.dots || state.others) out.push(keys([[css(COLOURS.spring), 'SPRING, RING: CAPTURED'], ...(state.dryOnes ? [[css(COLOURS.dry), 'DRY SPRING']] : []), ...(state.contourLines && view.contourStep ? [[css(COLOURS.contour), `CONTOUR LINES ${view.contourStep} m`]] : [])]));
+  if (state.showSection || state.faces) out.push(box('GROUND ON THE CUT FACES', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
   $('legends').replaceChildren(...out);
 }
 
@@ -874,7 +980,7 @@ function notes() {
   const ahead = state.ahead !== 'none';
   show('aheadYears', ahead); show('climate', ahead); for (const k of ['warming', 'summerWarming', 'summer', 'winter']) show(k, ahead && state.climate !== 'now');
   $('climateNote').textContent = !ahead ? '' : `Repeats the hydrological year ${run?.like ?? ''}.` + (state.climate !== 'now' ? ' Warming from Climate CH2025 against 1991–2020, less what the year already had. The change of rain is an assumption.' : '');
-  show('minArea', state.ground === 'sheds'); show('summer', ahead && state.climate !== 'now');
+  show('minArea', state.sheds === 'all'); show('shedKind', state.sheds === 'springs'); show('summer', ahead && state.climate !== 'now');
   const T = WORKS[tool]; for (const k of ['depth', 'spacing', 'height', 'cover']) show(k, !!T?.fields.includes(k));
   $('toolNote').textContent = T ? T.hint : 'Choose a tool, then draw in the model.';
   const o = { rule: state.rule, low: state.low, high: state.high, spare: state.spare }, cells = ruleCells(site, o, (site.traits ??= traits(site)));
@@ -885,7 +991,6 @@ function notes() {
   const slides = ops.filter((w) => w.points && ['basin', 'swales', 'pond', 'terraces'].includes(w.type) && w.points.some(([x, y2]) => site.slide?.[Math.floor(x / site.dx) + Math.floor(y2 / site.dx) * site.nx]));
   $('designNote').textContent = slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist.' : ops.length ? 'Compare in the chart, or press DIFFERENCE above the model.' : '';
   const [E, N] = shift(); $('coordNote').textContent = state.coords === 'local' || s.invented ? 'Metres from the south-west corner, Z up.' : `E and N in the Swiss grid${state.coords === 'shifted' ? `, minus ${E} / ${N}` : ''}. Z in metres above sea level.`;
-  for (const k of ['now', 'plan']) fields.version.select.options[k === 'now' ? 0 : 1].disabled = k === 'plan' && !runs.plan;
   fields.pick.select.options[1].hidden = state.place !== 'feldis' && !groupSprings().length;
   drawVariants();
 }
@@ -914,7 +1019,7 @@ async function mapImage() {
   const at = (e) => [(e.e - site.E) / site.dx * k, H - (e.n - site.N) / site.dx * k]; g.fillStyle = '#111'; for (const s of site.springs) { const [x, y] = at(s); g.beginPath(); g.arc(x, y, s.captured ? 4 : 2, 0, 7); g.fill(); }
   g.strokeStyle = '#111'; g.lineWidth = 2; for (const o of ops) if (o.points) { g.beginPath(); o.points.forEach(([x, y], i) => (i ? g.lineTo(x / site.dx * k, H - y / site.dx * k) : g.moveTo(x / site.dx * k, H - y / site.dx * k))); if (WORKS[o.type].kind === 'area') g.closePath(); g.stroke(); }
   g.fillStyle = '#fff'; g.fillRect(0, H, W, 74); const bar = g.createLinearGradient(16, 0, 256, 0), flip = M.wet < 0; bar.addColorStop(0, css(flip ? COLOURS.up : COLOURS.down)); bar.addColorStop(0.5, '#e5e5e5'); bar.addColorStop(1, css(flip ? COLOURS.down : COLOURS.up)); g.fillStyle = bar; g.fillRect(16, H + 42, 240, 10);
-  g.fillStyle = '#111'; g.font = '600 15px Inter, system-ui, sans-serif'; g.fillText(`${M.label}: ${$('compareNote').textContent.split('. Mean')[0]}`, 16, H + 26); g.font = '13px Inter, system-ui, sans-serif'; g.fillText(`−${M.scale} ${M.unit}`, 16, H + 68); g.textAlign = 'right'; g.fillText(`+${M.scale} ${M.unit}`, 256, H + 68);
+  g.fillStyle = '#111'; g.font = '500 14px ' + FONT; g.fillText(`${M.label}: ${$('compareNote').textContent.split('. Mean')[0]}`, 16, H + 26); g.font = '12px ' + FONT; g.fillText(`−${M.scale} ${M.unit}`, 16, H + 68); g.textAlign = 'right'; g.fillText(`+${M.scale} ${M.unit}`, 256, H + 68);
   const km = [100, 200, 500, 1000, 2000, 5000].findLast((v) => v / site.dx * k < W / 4) ?? 100, w = km / site.dx * k; g.fillRect(W - 16 - w, H + 46, w, 3); g.fillText(`${km >= 1000 ? km / 1000 + ' km' : km + ' m'} · N ↑ · Data: swisstopo, MeteoSwiss, FSO`, W - 16, H + 66);
   save(await png(c), `groundwater-${state.place}-difference-${state.compare}-${state.measure}-${isoOf(D.S.a[1])}.png`);
 }
@@ -934,9 +1039,12 @@ function drawVariants() {
 }
 
 function syncAll() { for (const f of Object.values(fields)) f.sync(); notes(); layout(); redraw(); }
-function fit() { view.inset = state.showSection ? 352 : 148; view.fit(state.camera); redraw(); }
+const covered = () => (state.showChart ? 138 : 0) + (state.showSection ? 204 : 0) + 16;
+function fit() { view.inset = covered() + (state.showLegends ? 74 : 0); view.fit(state.camera); redraw(); }
 function layout() {
-  $('sectionPanel').classList.toggle('hidden', !state.showSection); $('legends').classList.toggle('low', !state.showSection); $('scaleBar').classList.toggle('hidden', state.camera !== 'top');
+  $('viewer').classList.toggle('paper', state.theme === 'paper');
+  $('sectionPanel').classList.toggle('hidden', !state.showSection); $('chartPanel').classList.toggle('hidden', !state.showChart); $('legends').classList.toggle('hidden', !state.showLegends);
+  $('sectionPanel').style.bottom = (state.showChart ? 146 : 16) + 'px'; $('legends').style.bottom = covered() - 2 + 'px'; $('scaleBar').classList.toggle('hidden', state.camera !== 'top');
   if (!tool) $('hint').textContent = hintText();
 }
 
@@ -974,7 +1082,7 @@ function choose(p) {
   if (p.kind === 'spring' || p.kind === 'point') chosen = p;
   else {
     const [x, y] = p; let best = -1, d = 0.018 * L;
-    if (state.dots) s.springs.forEach((q, i) => { if (q.kind === 'ditch') return; const k = Math.hypot(q.e - s.E - x, q.n - s.N - y); if (k < d) { d = k; best = i; } });
+    const mine = new Set(picked(s)); s.springs.forEach((q, i) => { if (q.kind === 'ditch' || !(mine.has(i) ? state.dots : state.others)) return; const k = Math.hypot(q.e - s.E - x, q.n - s.N - y); if (k < d) { d = k; best = i; } });
     if (best >= 0) { const q = s.springs[best]; chosen = { kind: 'spring', index: best, cell: q.cell, x: q.e - s.E, y: q.n - s.N }; }
     else {
       let c = Math.floor(x / s.dx) + Math.floor(y / s.dx) * s.nx; if (!s.inside[c]) return;
@@ -992,8 +1100,28 @@ function choose(p) {
   redraw();
 }
 
-let press = null;
-view.canvas.addEventListener('pointerdown', (e) => { press = [e.clientX, e.clientY]; });
+let press = null, grip = null;
+/** Handle of the section line under the pointer: 0 and 2 are the ends, 1 the middle. */
+function handleAt(e) {
+  if (!site || !geo || tool || !state.secLine || film) return -1;
+  const [a, b] = sectionLine(), P = [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]; let best = -1, d = 14;
+  P.forEach((p, i) => { const [x, y] = view.screen(...p), k = Math.hypot(x - e.clientX, y - e.clientY); if (k < d) { d = k; best = i; } });
+  return best;
+}
+// Before the camera hears of it: a handle moves the line, not the view.
+view.canvas.addEventListener('pointerdown', (e) => {
+  press = [e.clientX, e.clientY]; const h = e.button === 0 ? handleAt(e) : -1; if (h < 0) return;
+  grip = { h, ends: sectionLine() }; press = null; view.controls.enabled = false; view.canvas.setPointerCapture(e.pointerId);
+}, { capture: true });
+view.canvas.addEventListener('pointermove', (e) => {
+  if (!grip) { if (!tool && !e.buttons) view.canvas.style.cursor = handleAt(e) >= 0 ? 'move' : 'grab'; return; }
+  const p = view.pick(e); if (!p || !insideAt(...p)) return;
+  if (grip.h === 1) { sec.x = p[0]; sec.y = p[1]; sectionChanged(); return; }
+  const other = grip.ends[grip.h ? 0 : 1]; if (Math.hypot(p[0] - other[0], p[1] - other[1]) < 3 * site.dx) return;
+  if (grip.h) setSection(other, p); else setSection(p, other);
+});
+const release = () => { if (!grip) return; grip = null; view.controls.enabled = true; };
+view.canvas.addEventListener('pointerup', release); view.canvas.addEventListener('pointercancel', release);
 view.canvas.addEventListener('pointerup', (e) => {
   if (e.button !== 0 || !press || !geo || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 5) return;
   const p = view.pick(e); if (!p) return;
@@ -1003,7 +1131,7 @@ view.canvas.addEventListener('pointerup', (e) => {
   const q = draft.at(-1); if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.1 * site.dx) draft.push(p);
   if ((tool === 'section' || tool === 'detail') && draft.length === 2) {
     const [a, b] = draft, k = tool; setTool(null);
-    if (k === 'section') { sectionPoints = [a, b]; state.showSection = true; syncAll(); if (state.cut) cut(); } else openDetail(a, b);
+    if (k === 'section') { state.showSection = true; setSection(a, b); syncAll(); } else openDetail(a, b);
   }
   drawDraft();
 });
@@ -1063,6 +1191,34 @@ async function exportModel(format) {
   } catch (e) { console.error(e); setStatus('ERROR · ' + e.message); }
 }
 
+/** The section in true proportions: x along the line, y metres above sea level. */
+async function exportSection() {
+  const r = shownRun(), f = shownFrame(); if (!f) return;
+  setStatus('PREPARING DWG');
+  try {
+    const [a, b] = sectionLine(), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.min(3000, Math.max(60, Math.round(len / Math.max(1, site.fine.dx)))), X = (q) => (len * q) / n;
+    const layers = { Terrain: [52, 54, 58], Water_table: [47, 98, 140], Groundwater: [147, 182, 191], Loose_ground_base: [139, 109, 76], Model_base_90m: [150, 150, 150], Springs: [47, 98, 140], Springs_dry: [180, 87, 63], Grid: [200, 200, 200], Text: [52, 54, 58] };
+    const d = { layers, lines: [], fills: [], circles: [], texts: [] };
+    /** Unbroken stretches of the line inside the model. */
+    const runsOf = (col) => { const out = []; let l = null; col.forEach((c, q) => { if (!c) { l = null; return; } if (!l) out.push((l = [])); l.push([X(q), c]); }); return out; };
+    const add = (col, tail, fill) => { for (const l of runsOf(col)) {
+      const at = (fn) => l.map(([x, c]) => [x, fn(c)]);
+      d.lines.push({ layer: 'Terrain' + tail, points: at((c) => c.z) }, { layer: 'Water_table' + tail, points: at((c) => c.z - Math.min(DEPTH, c.depth)) });
+      if (fill) { d.lines.push({ layer: 'Loose_ground_base', points: at((c) => c.z - Math.min(DEPTH, c.loose)) }, { layer: 'Model_base_90m', points: at((c) => c.z - DEPTH) }); d.fills.push({ layer: 'Groundwater', points: [...at((c) => c.z - Math.min(DEPTH, c.depth)), ...at((c) => c.z - DEPTH).reverse()] }); }
+    } };
+    const col = profile(r, f, n); add(col, '', true);
+    if (r !== runs.now && runs.now.frames[frame]) { layers.Terrain_as_it_is = [150, 140, 125]; layers.Water_table_as_it_is = [170, 190, 200]; add(profile(runs.now, runs.now.frames[frame], n), '_as_it_is', false); }
+    let lo = Infinity, hi = -Infinity; for (const c of col) if (c) { lo = Math.min(lo, c.z - DEPTH); hi = Math.max(hi, c.z); }
+    const h = nice(len / 160), step = nice((hi - lo) / 8), flow = flowsAt(r, f);
+    for (let z = Math.ceil(lo / step) * step; z <= hi; z += step) { d.lines.push({ layer: 'Grid', points: [[0, z], [len, z]] }); d.texts.push({ layer: 'Text', x: -h, y: z - h / 2, h, text: `${Math.round(z)}`, align: 'right' }); }
+    const along = nice(len / 8); for (let x = 0; x <= len; x += along) { d.lines.push({ layer: 'Grid', points: [[x, lo - 2 * h], [x, lo - h]] }); d.texts.push({ layer: 'Text', x, y: lo - 4 * h, h, text: `${Math.round(x)}` }); }
+    for (const { i, t, q } of springsAlong(r.site)) { const c = col[Math.round(t * n)]; if (!c) continue; const layer = flow[i] > 0.5 ? 'Springs' : 'Springs_dry'; d.circles.push({ layer, x: t * len, y: c.z, r: h * 0.6 }); d.texts.push({ layer, x: t * len + h, y: c.z + h, h: h * 0.8, text: `${q.id || 'new'}: ${fmt(flow[i])} m3/day` }); }
+    const lv = (p) => (site.invented ? `${Math.round(p[0])} / ${Math.round(p[1])}` : `${Math.round(p[0] + site.E)} / ${Math.round(p[1] + site.N)}`);
+    d.texts.push({ layer: 'Text', x: 0, y: hi + 6 * h, h: 1.4 * h, text: `Groundwater section, ${isoOf(f.day)}, ${state.version === 'plan' ? 'design' : 'as it is'}` }, { layer: 'Text', x: 0, y: hi + 3.5 * h, h, text: `${site.invented ? 'Local' : 'LV95'} ${lv(a)} to ${lv(b)}, direction ${Math.round(state.azimuth)} deg, metres, 1:1, no exaggeration` });
+    save(new Blob([await toDWG(d)], { type: 'image/vnd.dwg' }), fileName() + '-section.dwg'); setStatus('READY');
+  } catch (e) { console.error(e); setStatus('ERROR · ' + e.message); }
+}
+
 function exportTable() {
   const r = shownRun(); if (!r?.n) return;
   const names = ['rain_and_snow_mm', 'temperature_C', 'snowmelt_mm', 'evaporation_mm', 'runoff_mm', 'new_groundwater_mm', 'stored_groundwater_mm', 'snow_mm', 'soil_water_mm', 'captured_springs_mm', 'percolating_mm', 'missing_for_plants_mm', 'irrigation_mm'];
@@ -1098,15 +1254,15 @@ async function loadYield(file) {
 
 // -------------------------------------------------------------------- film
 
-const wants = (k) => state.filmWhat === 'both' || state.filmWhat === k;
-const canvases = () => [['view', view.canvas], ['section', $('sectionCanvas')], ['chart', $('chartCanvas')]].filter(([k]) => (k === 'chart' ? state.filmWhat === 'both' : wants(k)));
-function beginCapture() { const width = state.filmWidth === 'screen' ? 0 : +state.filmWidth; if (wants('section') && !state.showSection) { state.showSection = true; syncAll(); } film = { width }; view.setWidth(width); redraw(); }
+const wants = (k) => film.what === 'both' || film.what === k;
+const canvases = () => [['view', view.canvas], ['section', $('sectionCanvas')], ['chart', $('chartCanvas')]].filter(([k]) => (k === 'chart' ? film.what === 'both' && state.showChart : wants(k)));
+function beginCapture(what, wide, ink) { const width = wide === 'screen' ? 0 : +wide; film = { width, what, ink }; if (wants('section') && !state.showSection) { state.showSection = true; syncAll(); } view.setWidth(width); redraw(); }
 function endCapture() { film = null; view.setWidth(0); redraw(); }
 const nextDraw = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 async function record(kind) {
   if (film) { await finishFilm(); return; }
   try {
-    beginCapture(); film.kind = kind; await nextDraw();
+    beginCapture(state.filmWhat, state.filmWidth, state.ink); film.kind = kind; await nextDraw();
     if (kind === 'webm') film.stop = canvases().map(([k, c]) => [k, webm(c, 30, k === 'view' ? (film.width >= 3000 ? 60 : 30) : 10)]); else { film.images = []; film.count = 0; film.bytes = 0; }
     $(kind === 'webm' ? 'webmButton' : 'sequenceButton').textContent = 'STOP AND SAVE'; $(kind === 'webm' ? 'sequenceButton' : 'webmButton').disabled = true;
     setPlaying(true); setStatus('RECORDING'); if (film.images) sequence(film);
@@ -1125,9 +1281,9 @@ async function finishFilm() {
   const f = film; if (!f || f.finishing) return; f.finishing = true; setPlaying(false); setStatus('SAVING FILM');
   if (f.images) { while (f.busy) await new Promise((r) => setTimeout(r, 20)); if (f.images.length) save(zip(f.images), fileName() + '-png.zip'); }
   else for (const [k, stop] of f.stop) { save(await stop(), `${fileName()}-${k}.webm`); await new Promise((r) => setTimeout(r, 400)); }
-  endCapture(); $('webmButton').textContent = 'RECORD WEBM'; $('sequenceButton').textContent = 'RECORD PNG SEQUENCE'; $('webmButton').disabled = $('sequenceButton').disabled = false; setStatus('READY');
+  endCapture(); $('webmButton').textContent = 'RECORD WEBM'; $('sequenceButton').textContent = 'PNG SEQUENCE'; $('webmButton').disabled = $('sequenceButton').disabled = false; setStatus('READY');
 }
-async function saveImages() { if (film) return; beginCapture(); await nextDraw(); try { for (const [k, c] of canvases()) { save(await png(c), `${fileName()}-${k}.png`); await new Promise((r) => setTimeout(r, 400)); } } catch (e) { setStatus('ERROR · ' + e.message); } endCapture(); }
+async function saveImages() { if (film) return; beginCapture(state.imageWhat, state.imageWidth, state.imageInk); await nextDraw(); try { for (const [k, c] of canvases()) { save(await png(c), `${fileName()}-${k}.png`); await new Promise((r) => setTimeout(r, 400)); } } catch (e) { setStatus('ERROR · ' + e.message); } endCapture(); }
 
 let barKey = '';
 function scaleBar() {
@@ -1152,6 +1308,7 @@ $('bodyInput').addEventListener('change', (e) => { loadTerrain(e.target.files[0]
 $('yieldInput').addEventListener('change', (e) => { loadYield(e.target.files[0]); e.target.value = ''; });
 for (const d of document.querySelectorAll('details')) d.addEventListener('toggle', redraw);
 addEventListener('resize', redraw);
+document.fonts?.ready.then(redraw); document.fonts?.load('500 9px "Geist Mono"').then(redraw).catch(() => {});
 
 buildControls();
 const wanted = new URLSearchParams(location.search).get('place');

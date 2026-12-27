@@ -168,10 +168,10 @@ const ROCK = [
 const find = (list, text, other) => list.find(([re]) => re.test(text)) ?? other;
 /** Colours of the geological classes, shared by view and legend. */
 export const GEO_COLOUR = {
-  'Block debris': '#d9c39a', 'Stream debris': '#c9b27e', 'Slope debris': '#bfa36b', Gravel: '#d6cf9e', 'Broken slide mass': '#b98a5e', Landslide: '#a66f4e',
-  'Marsh, clay': '#6f7f6a', 'Slope loam': '#a28f6c', Moraine: '#8fa07a', 'Loose ground': '#a99b7f',
-  'Cellular dolomite, gypsum': '#d8a86a', 'Limestone, dolomite': '#7fa3b8', 'Calcareous schist': '#6d8a96', 'Sandstone, conglomerate': '#b39a63',
-  'Clay schist, marl': '#5a5f6b', Schist: '#737c86', 'Crystalline rock': '#a87f86', Rock: '#7b7b7b'
+  'Block debris': '#e1d0ae', 'Stream debris': '#d8c69e', 'Slope debris': '#d2bd93', Gravel: '#dfd7b1', 'Broken slide mass': '#cfae8b', Landslide: '#c49f82',
+  'Marsh, clay': '#a3a893', 'Slope loam': '#c1b294', Moraine: '#b6bc9c', 'Loose ground': '#c5b89f',
+  'Cellular dolomite, gypsum': '#e1c092', 'Limestone, dolomite': '#abbdc1', 'Calcareous schist': '#a1afae', 'Sandstone, conglomerate': '#cbb88e',
+  'Clay schist, marl': '#979594', Schist: '#a5a6a4', 'Crystalline rock': '#c5a8a3', Rock: '#aaa69d'
 };
 
 /** Fill `paint(cell, properties)` for every cell whose centre lies in a polygon. */

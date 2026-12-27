@@ -4,16 +4,16 @@ import { insidePolygon, boxOf } from './geo.js';
 
 /** area: drawn as polygon, line, or point. The fields name the settings a tool uses. */
 export const WORKS = {
-  basin: { label: 'INFILTRATION BASIN', kind: 'area', colour: [0.35, 0.80, 1], fields: ['depth'], hint: 'A dug hollow that holds water back and lets it seep away.' },
-  swales: { label: 'CONTOUR SWALES', kind: 'area', colour: [0.45, 1, 0.85], fields: ['spacing', 'depth'], hint: 'Shallow trenches along the contour lines, four times as wide as deep.' },
-  terraces: { label: 'TERRACES', kind: 'area', colour: [1, 0.86, 0.45], fields: ['spacing'], hint: 'Level strips behind dry-stone walls. Water stays longer, the soil becomes deeper.' },
-  pond: { label: 'LINED POND', kind: 'area', colour: [0.2, 0.55, 1], fields: ['depth'], hint: 'Stores water on the surface. Little of it seeps away.' },
-  soil: { label: 'BUILD UP SOIL', kind: 'area', colour: [0.78, 0.60, 0.38], fields: [], hint: 'Loosened soil with more humus: roots 40 % deeper, infiltration doubled.' },
-  cover: { label: 'CHANGE LAND COVER', kind: 'area', colour: [0.55, 0.9, 0.4], fields: ['cover'], hint: 'Forest, meadow, shrub or sealed ground.' },
-  level: { label: 'DIG / FILL', kind: 'area', colour: [1, 0.62, 0.35], fields: ['height'], hint: 'Lowers or raises the ground. Negative values dig.' },
-  dam: { label: 'UNDERGROUND DAM', kind: 'line', colour: [1, 1, 1], fields: ['depth'], hint: 'A tight wall in the ground across the flow. It holds groundwater back.' },
-  ditch: { label: 'DRAINAGE DITCH', kind: 'line', colour: [1, 0.4, 0.35], fields: ['depth'], hint: 'Lowers the water table and leads the water to the lower end.' },
-  intake: { label: 'NEW SPRING INTAKE', kind: 'point', colour: [1, 0.95, 0.5], fields: ['depth'], hint: 'Shows how much water an intake would yield here.' }
+  basin: { label: 'INFILTRATION BASIN', kind: 'area', colour: [0.247, 0.494, 0.639], fields: ['depth'], hint: 'A dug hollow that holds water back and lets it seep away.' },
+  swales: { label: 'CONTOUR SWALES', kind: 'area', colour: [0.31, 0.561, 0.525], fields: ['spacing', 'depth'], hint: 'Shallow trenches along the contour lines, four times as wide as deep.' },
+  terraces: { label: 'TERRACES', kind: 'area', colour: [0.725, 0.541, 0.235], fields: ['spacing'], hint: 'Level strips behind dry-stone walls. Water stays longer, the soil becomes deeper.' },
+  pond: { label: 'LINED POND', kind: 'area', colour: [0.184, 0.373, 0.549], fields: ['depth'], hint: 'Stores water on the surface. Little of it seeps away.' },
+  soil: { label: 'BUILD UP SOIL', kind: 'area', colour: [0.545, 0.404, 0.282], fields: [], hint: 'Loosened soil with more humus: roots 40 % deeper, infiltration doubled.' },
+  cover: { label: 'CHANGE LAND COVER', kind: 'area', colour: [0.435, 0.561, 0.333], fields: ['cover'], hint: 'Forest, meadow, shrub or sealed ground.' },
+  level: { label: 'DIG / FILL', kind: 'area', colour: [0.71, 0.416, 0.271], fields: ['height'], hint: 'Lowers or raises the ground. Negative values dig.' },
+  dam: { label: 'UNDERGROUND DAM', kind: 'line', colour: [0.227, 0.235, 0.259], fields: ['depth'], hint: 'A tight wall in the ground across the flow. It holds groundwater back.' },
+  ditch: { label: 'DRAINAGE DITCH', kind: 'line', colour: [0.659, 0.282, 0.227], fields: ['depth'], hint: 'Lowers the water table and leads the water to the lower end.' },
+  intake: { label: 'NEW SPRING INTAKE', kind: 'point', colour: [0.49, 0.392, 0.533], fields: ['depth'], hint: 'Shows how much water an intake would yield here.' }
 };
 
 /** Strategies for a whole area: rules choose the cells, a share of them is changed. */

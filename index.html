@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Groundwater – Rain, Runoff and Springs</title>
   <meta name="description" content="Simulation of precipitation, infiltration, runoff, groundwater and springs on Swiss hillsides, with measured weather.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Cpath d='M0 14L32 24V32H0Z' fill='%2373d9eb'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Cpath d='M0 14L32 24V32H0Z' fill='%238fb3c4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">
   { "imports": { "three": "./vendor/three.module.min.js" } }
@@ -47,44 +47,93 @@
         </div>
 
         <details open>
-          <summary>PLACE</summary>
-          <div class="details-body" id="panelPlace"></div>
-        </details>
-        <details open>
-          <summary>DROUGHT</summary>
-          <div class="details-body" id="panelDrought"></div>
-        </details>
-        <details open>
-          <summary>THE NEXT 100 YEARS</summary>
-          <div class="details-body" id="panelFuture"></div>
-        </details>
-        <details open>
-          <summary>DESIGN THE LANDSCAPE</summary>
-          <div class="details-body" id="panelDesign"></div>
-        </details>
-        <details open>
-          <summary>DIFFERENCE MAPS</summary>
-          <div class="details-body" id="panelCompare"></div>
+          <summary>1 PLACE AND DROUGHT</summary>
+          <div class="subs">
+            <details class="sub">
+              <summary>1.1 PLACE</summary>
+              <div class="details-body" id="panelPlace"></div>
+            </details>
+            <details class="sub" open>
+              <summary>1.2 DROUGHT</summary>
+              <div class="details-body" id="panelDrought"></div>
+            </details>
+          </div>
         </details>
         <details>
-          <summary>DISPLAY</summary>
-          <div class="details-body" id="panelDisplay"></div>
+          <summary>2 ANALYSIS</summary>
+          <div class="subs">
+            <details class="sub" open>
+              <summary>2.1 MAPS OF THE GROUND</summary>
+              <div class="details-body" id="panelMaps"></div>
+            </details>
+            <details class="sub">
+              <summary>2.2 THE NEXT 100 YEARS</summary>
+              <div class="details-body" id="panelFuture"></div>
+            </details>
+            <details class="sub">
+              <summary>2.3 DIFFERENCE MAPS</summary>
+              <div class="details-body" id="panelCompare"></div>
+            </details>
+            <details class="sub">
+              <summary>2.4 SECTION</summary>
+              <div class="details-body" id="panelSection"></div>
+            </details>
+            <details class="sub">
+              <summary>2.5 SUPPLY AND STORAGE</summary>
+              <div class="details-body" id="panelSupply"></div>
+            </details>
+          </div>
         </details>
         <details>
-          <summary>WEATHER AND TIME</summary>
-          <div class="details-body" id="panelTime"></div>
+          <summary>3 DESIGN</summary>
+          <div class="subs">
+            <details class="sub" open>
+              <summary>3.1 DRAW IN THE LANDSCAPE</summary>
+              <div class="details-body" id="panelDraw"></div>
+            </details>
+            <details class="sub">
+              <summary>3.2 STRATEGY FOR THE WHOLE AREA</summary>
+              <div class="details-body" id="panelStrategy"></div>
+            </details>
+            <details class="sub">
+              <summary>3.3 WORKS AND VARIANTS</summary>
+              <div class="details-body" id="panelWorks"></div>
+            </details>
+          </div>
         </details>
         <details>
-          <summary>GROUND</summary>
-          <div class="details-body" id="panelGround"></div>
+          <summary>4 APPEARANCE</summary>
+          <div class="details-body" id="panelLook"></div>
         </details>
         <details>
-          <summary>EXPORT</summary>
-          <div class="details-body" id="panelExport"></div>
+          <summary>5 WEATHER, TIME AND GROUND</summary>
+          <div class="subs">
+            <details class="sub">
+              <summary>5.1 WEATHER AND TIME</summary>
+              <div class="details-body" id="panelTime"></div>
+            </details>
+            <details class="sub">
+              <summary>5.2 GROUND</summary>
+              <div class="details-body" id="panelGround"></div>
+            </details>
+          </div>
         </details>
         <details>
-          <summary>FILM AND IMAGES</summary>
-          <div class="details-body" id="panelFilm"></div>
+          <summary>6 EXPORT</summary>
+          <div class="subs">
+            <details class="sub">
+              <summary>6.1 MODELS AND DRAWINGS</summary>
+              <div class="details-body" id="panelExport"></div>
+            </details>
+            <details class="sub">
+              <summary>6.2 FILM</summary>
+              <div class="details-body" id="panelFilm"></div>
+            </details>
+            <details class="sub">
+              <summary>6.3 IMAGES</summary>
+              <div class="details-body" id="panelImages"></div>
+            </details>
+          </div>
         </details>
 
         <div class="button-row">
@@ -137,10 +186,10 @@
           <h3>First steps</h3>
           <ul>
             <li>The example Feldis / Veulden loads by itself. PLAY moves through the years. The chart at the bottom shows the springs; click in it to jump to a date.</li>
-            <li>Click a spring: the blue area is its surface watershed, the violet area the ground whose groundwater flows to it. Click anywhere else for the watershed of that point.</li>
-            <li>DROUGHT › WHY SO LITTLE WATER? repeats the last months with average rain, average temperature, and both.</li>
-            <li>DESIGN THE LANDSCAPE: choose a tool and draw. The design is calculated beside the land as it is and appears in the chart as a second line.</li>
-            <li>CHOOSE A PLACE opens the national map for any other place in Switzerland, up to 30 × 30 km. Draw the outline up to the ridge.</li>
+            <li>Click a spring: the blue area is its watershed on the surface, the plum area the ground whose water flows to it. Esc brings back the watersheds of all chosen springs. Click anywhere else for the watershed of that point.</li>
+            <li>1.2 DROUGHT › WHY SO LITTLE WATER? repeats the last months with average rain, average temperature, and both.</li>
+            <li>3 DESIGN: choose a tool and draw. The design is calculated beside the land as it is and appears in the chart as a second line.</li>
+            <li>1.1 PLACE › CHOOSE A PLACE ON THE MAP opens the national map for any other place in Switzerland, up to 30 × 30 km. Draw the outline up to the ridge.</li>
           </ul>
         </section>
         <section>
@@ -190,10 +239,20 @@
         <section>
           <h3>What the pictures show</h3>
           <ul>
-            <li><strong>Cut faces and section:</strong> brown ground is dry, blue ground is full of water. The model reaches 90 m below the surface. In the section the depth is stretched, see its scale on the left.</li>
-            <li><strong>Blue lines and white drops:</strong> water on the surface. <strong>Violet drops:</strong> groundwater, visible through the ground. Their speed is not to scale; groundwater needs weeks to many years.</li>
-            <li><strong>Springs:</strong> blue flows, red is dry, white rim marks the chosen one. Size follows the yield.</li>
+            <li><strong>Cut faces and section:</strong> sand-coloured ground is dry, blue ground is full of water. The model reaches 90 m below the surface. In the section panel the depth is stretched, see its scale on the left.</li>
+            <li><strong>Watersheds:</strong> each coloured surface is the ground whose water feeds one spring. 2.1 switches to the watershed on the surface or to all watersheds of the area.</li>
+            <li><strong>Springs:</strong> blue drops flow, in a ring when captured, hollow red ones are dry. Their size follows the yield. Pale ones do not belong to the chosen springs.</li>
+            <li><strong>Streams:</strong> their width follows the flow. White strokes are moving water on the surface, plum strokes in the ground. Their speed is not to scale; groundwater needs weeks to many years.</li>
+            <li><strong>4 APPEARANCE</strong> shows or hides every layer by itself.</li>
           </ul>
+        </section>
+        <section>
+          <h3>Section</h3>
+          <p>Drag the middle handle of the section line to move it, an end handle to turn or shorten
+          it, or use 2.4 SECTION. SECTION AS DWG saves it in metres and in true proportions,
+          without the stretched depth of the picture, with a layer each for terrain, water table,
+          groundwater, base of the loose ground, springs and grid. With a design, the land as it
+          is comes along on its own layers.</p>
         </section>
         <section>
           <h3>How it works</h3>
@@ -248,7 +307,7 @@
           <h3>Check against measurements</h3>
           <p>MEASURED YIELD reads a CSV file with a date and a yield in m³ a day per
           line (2026-09-30;80) and draws it into the chart. Then change conductivity
-          and pore space in GROUND until the model follows. Without this step
+          and pore space in 5.2 GROUND until the model follows. Without this step
           amounts can be wrong by a factor of two or more; the course over time and
           comparisons between versions are more reliable.</p>
         </section>

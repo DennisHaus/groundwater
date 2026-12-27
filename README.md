@@ -21,7 +21,9 @@ For understanding, teaching and design. Not a hydrogeological report.
 - Strategies for whole areas by slope, land cover, catchment and height; variants compared in figures
 - Maps: time until groundwater comes out, where holding water helps, drought stress, change by the design
 - Any place in Switzerland up to 30 × 30 km; details of a valley open as finer models
-- Export: 3DM, OBJ, STL, CSV, WebM and PNG with transparent background
+- Section line to drag, turn and shorten in the model; export as DWG in true proportions, by layers
+- Every layer of the picture can be shown or hidden
+- Export: 3DM, OBJ, STL, DWG, CSV, ASC, WebM and PNG with transparent background
 
 ## Model
 
@@ -43,6 +45,10 @@ Without fitting, captured springs above the village: 103 m³/day on 1 September,
 ## Data
 
 swisstopo (swissALTI3D, height service, GeoCover, thickness of loose deposits, national map), MeteoSwiss, Federal Statistical Office (area statistics), FOEN (tracer tests). All read live, no key.
+
+## Libraries
+
+three.js (MIT), geotiff.js (MIT), rhino3dm (MIT), acad-ts (MIT, writes DWG), Geist Mono (SIL OFL 1.1).
 
 ## Development
 

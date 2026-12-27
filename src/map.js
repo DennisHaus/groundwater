@@ -213,11 +213,11 @@ export class SiteMap {
       const S = this.poly.map((p) => this.toScreen(p));
       g.beginPath(); S.forEach((s, i) => (i ? g.lineTo(...s) : g.moveTo(...s)));
       if (this.closed) g.closePath(); else if (this.cursor) g.lineTo(...this.cursor);
-      if (this.closed) { g.fillStyle = 'rgba(255,107,41,.13)'; g.fill(); }
-      g.strokeStyle = '#ff5a1f'; g.lineWidth = 2; g.stroke();
+      if (this.closed) { g.fillStyle = 'rgba(180,87,63,.16)'; g.fill(); }
+      g.strokeStyle = '#b4573f'; g.lineWidth = 2; g.stroke();
       for (const s of S) { g.fillStyle = '#fff'; g.fillRect(s[0] - 3.5, s[1] - 3.5, 7, 7); g.strokeRect(s[0] - 3.5, s[1] - 3.5, 7, 7); }
     }
     const bar = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find((m) => m / res > 60) ?? 50000;
-    g.fillStyle = '#111'; g.fillRect(12, h - 14, bar / res, 3); g.font = '600 10px Inter, system-ui, sans-serif'; g.fillText(bar >= 1000 ? bar / 1000 + ' km' : bar + ' m', 12, h - 19);
+    g.fillStyle = '#111'; g.fillRect(12, h - 14, bar / res, 3); g.font = '600 10px "Geist Mono", monospace'; g.fillText(bar >= 1000 ? bar / 1000 + ' km' : bar + ' m', 12, h - 19);
   }
 }
