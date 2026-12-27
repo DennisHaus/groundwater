@@ -829,3 +829,6 @@ h1 { font-weight: 600; }
 .map-info { color: #d99a73; }
 #futureTable .plan td, #futureTable .plan th:first-child { color: #d9ac62; }
 .terrain-info:empty, #futureTable:empty, #works:empty, #variants:empty { display: none; }
+.legend-key { margin-top: 2px; white-space: nowrap; }
+#legends { align-items: flex-end; }
+@media (max-width: 1250px) { .legend { width: 184px; } }

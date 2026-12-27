@@ -617,9 +617,10 @@ function paint() {
   const flow = flowsAt(r, f), big = Math.max(20, ...flow), on = new Set(picked(s));
   areas(r, f);
   view.update({ colour: painted(groundColours(r, f)), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
+  const crowd = Math.max(0.45, Math.min(1, Math.sqrt(26 / Math.max(1, on.size)))); // many springs, small symbols
   view.setSymbols(view.dots, s.springs.map((q, i) => {
     const runs_ = flow[i] > 0.5, mine = on.has(i), show = q.kind !== 'ditch' && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
-    return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? 17 + 13 * Math.sqrt(flow[i] / big) : 11) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
+    return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? (17 + 13 * Math.sqrt(flow[i] / big)) * crowd : 7.5) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
   }));
   let most = 1; for (const c of geo.order) if (f.run[c] > most) most = f.run[c];
   view.setStreams(f.run, Math.max(5, most), state.streams);
@@ -946,8 +947,11 @@ function legends() {
   if (G === 'diff') { const M = MEASURES[state.measure], l = css(COLOURS.down), h = css(COLOURS.up), flip = M.wet < 0; out.push(box(`${M.label}, ${{ design: 'DESIGN − AS IT IS', time: 'SHOWN DATE − TODAY', both: 'DESIGN THEN − TODAY' }[state.compare]}`, grad(flip ? h : l, css(COLOURS.land), flip ? l : h), `−${M.scale} ${M.unit}`, 0, `+${M.scale} ${M.unit}`)); }
   if (G === 'cover') out.push(keys(COVERS.map((c, i) => [css(COVER_COLOUR[i]), c.name.toUpperCase()])));
   if (G === 'geology') { const names = [...new Set(geo.order.length ? Array.from(geo.order, (c) => geo.site.looseName[c] ?? geo.site.rockName[c]) : [])].slice(0, 12); out.push(keys(names.map((k) => [GEO_COLOUR[k] ?? '#777', k.toUpperCase()]))); }
-  if ((state.fills || state.borders) && state.sheds !== 'none') out.push(keys(state.sheds === 'all' ? [[`linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`, `WATERSHEDS OVER ${fmt(state.minArea)} km²`]] : masks ? [[css(COLOURS.surface), 'WATERSHED ON THE SURFACE'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FLOWS HERE FROM']] : [])] : [[`linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`, state.shedKind === 'under' ? 'GROUND WHOSE WATER FEEDS EACH SPRING' : 'WATERSHED OF EACH SPRING']]));
-  if (state.dots || state.others) out.push(keys([[css(COLOURS.spring), 'SPRING, RING: CAPTURED'], ...(state.dryOnes ? [[css(COLOURS.dry), 'DRY SPRING']] : []), ...(state.contourLines && view.contourStep ? [[css(COLOURS.contour), `CONTOUR LINES ${view.contourStep} m`]] : [])]));
+  const list = [], many = `linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`;
+  if ((state.fills || state.borders) && state.sheds !== 'none') list.push(...(state.sheds === 'all' ? [[many, `WATERSHEDS OVER ${fmt(state.minArea)} km²`]] : masks ? [[css(COLOURS.surface), 'WATERSHED ON SURFACE'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FROM HERE']] : [])] : [[many, state.shedKind === 'under' ? 'GROUND FEEDING A SPRING' : 'WATERSHED OF A SPRING']]));
+  if (state.dots || state.others) list.push([css(COLOURS.spring), 'SPRING, RING: CAPTURED'], ...(state.dryOnes ? [[css(COLOURS.dry), 'DRY SPRING']] : []));
+  if (state.contourLines && view.contourStep) list.push([css(COLOURS.contour), `CONTOUR LINES ${view.contourStep} m`]);
+  if (list.length) out.push(keys(list));
   if (state.showSection || state.faces) out.push(box('GROUND ON THE CUT FACES', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
   $('legends').replaceChildren(...out);
 }
