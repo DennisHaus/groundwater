@@ -20,10 +20,17 @@
       <div id="modes" role="group" aria-label="Version shown">
         <button id="mode_now" type="button">AS IT IS</button><button id="mode_plan" type="button">DESIGN</button><button id="mode_diff" type="button">DIFFERENCE</button>
       </div>
+      <div id="names" aria-hidden="true"></div>
+      <div id="progress" class="hidden"></div>
+      <div id="loading" role="status">
+        <b id="loadTitle"></b>
+        <div id="loadTrack"><div id="loadBar"></div></div>
+        <div id="loadList"></div>
+      </div>
       <div id="scaleBar" class="hidden"></div>
       <div id="legends"></div>
-      <div id="sectionPanel"><canvas id="sectionCanvas"></canvas></div>
-      <div id="chartPanel"><canvas id="chartCanvas"></canvas></div>
+      <div id="sectionPanel"><div id="sectionEdge" class="edge"></div><canvas id="sectionCanvas"></canvas><div class="zoom"><button id="sectionReset" class="hidden" type="button" aria-label="Show everything">ALL</button><button id="sectionOut" type="button" aria-label="Zoom out">−</button><button id="sectionIn" type="button" aria-label="Zoom in">+</button></div></div>
+      <div id="chartPanel"><div id="chartEdge" class="edge"></div><canvas id="chartCanvas"></canvas><div class="zoom"><button id="chartReset" class="hidden" type="button" aria-label="Show everything">ALL</button><button id="chartOut" type="button" aria-label="Zoom out">−</button><button id="chartIn" type="button" aria-label="Zoom in">+</button></div></div>
     </section>
 
     <aside id="interface">
@@ -142,7 +149,7 @@
               <span>TIME</span><span id="timelineTime"></span>
             </div>
             <input id="timeline" type="range" min="0" max="0" step="1" value="0" disabled aria-label="Time">
-            <div class="timeline-note">DRAG, OR CLICK IN THE CHART BELOW THE MODEL</div>
+            <div class="timeline-note">DRAG, OR CLICK IN THE CHART. SCROLL IN THE CHART TO ZOOM</div>
           </div>
 
           <div class="sediment">
@@ -162,6 +169,8 @@
       <footer><span id="status">PAUSED</span><span id="particleCountStatus"></span></footer>
     </aside>
   </main>
+
+  <div id="tip" role="tooltip"></div>
 
   <dialog id="mapDialog" class="map-dialog" aria-label="Choose a place in Switzerland"></dialog>
 
@@ -186,7 +195,9 @@
           <h3>First steps</h3>
           <ul>
             <li>The example Feldis / Veulden loads by itself. PLAY moves through the years. The chart at the bottom shows the springs; click in it to jump to a date.</li>
-            <li>Click a spring: the blue area is its watershed on the surface, the plum area the ground whose water flows to it. Esc brings back the watersheds of all chosen springs. Click anywhere else for the watershed of that point.</li>
+            <li>Click any point: the blue line is the way of the rain that runs off there, the dashed plum line the way of the water that seeps in, down to the spring or stream where it comes out. Click a spring: the blue area is its watershed on the surface, the plum area the ground whose water flows to it. Esc brings back all chosen springs.</li>
+            <li>Scroll in the section or the chart to zoom, drag the section sideways, double-click to see all of it. Drag the upper edge of a panel to make it higher.</li>
+            <li>Rest the pointer on a setting to read what it does.</li>
             <li>1.2 DROUGHT › WHY SO LITTLE WATER? repeats the last months with average rain, average temperature, and both.</li>
             <li>3 DESIGN: choose a tool and draw. The design is calculated beside the land as it is and appears in the chart as a second line.</li>
             <li>1.1 PLACE › CHOOSE A PLACE ON THE MAP opens the national map for any other place in Switzerland, up to 30 × 30 km. Draw the outline up to the ridge.</li>
@@ -239,8 +250,10 @@
         <section>
           <h3>What the pictures show</h3>
           <ul>
-            <li><strong>Cut faces and section:</strong> sand-coloured ground is dry, blue ground is full of water. The model reaches 90 m below the surface. In the section panel the depth is stretched, see its scale on the left.</li>
-            <li><strong>Watersheds:</strong> each coloured surface is the ground whose water feeds one spring. 2.1 switches to the watershed on the surface or to all watersheds of the area.</li>
+            <li><strong>Dry and wet in the section:</strong> the colour is the share of the pores that is filled: sand-coloured when dry, grey-green when moist, blue when full. The dark blue line is the water table; below it every pore is full. The dashed brown line is the base of the loose ground. Rock below it is hatched: even when it is full it holds only about 5 % water, loose ground 20 %.</li>
+            <li><strong>Why it is wet from a certain depth:</strong> water sinks until tighter rock slows it down, collects there and fills the pores from below. How deep the water table lies depends on how much rain arrives and how fast the water drains towards springs and streams. The model reaches 90 m below the surface; in the section this depth is stretched.</li>
+            <li><strong>Watersheds:</strong> each coloured surface is the ground whose water feeds one spring. On the surface they are drawn from the terrain with a point every 5 m on slopes and 24 m in valleys; in the ground they follow the slope of the calculated water table. 2.1 switches between the two and shows all watersheds of the area.</li>
+            <li><strong>Fine lines:</strong> the way of the water, blue on the surface, plum in the ground.</li>
             <li><strong>Springs:</strong> blue drops flow, in a ring when captured, hollow red ones are dry. Their size follows the yield. Pale ones do not belong to the chosen springs.</li>
             <li><strong>Streams:</strong> their width follows the flow. White strokes are moving water on the surface, plum strokes in the ground. Their speed is not to scale; groundwater needs weeks to many years.</li>
             <li><strong>4 APPEARANCE</strong> shows or hides every layer by itself.</li>
@@ -269,12 +282,13 @@
           <h3>Data</h3>
           <ul>
             <li><strong>Terrain:</strong> swissALTI3D, swisstopo; for valleys single heights from the swisstopo height service.</li>
+            <li><strong>Buildings:</strong> swissBUILDINGS3D. <strong>Names:</strong> swissNAMES3D and swissTLMRegio, swisstopo.</li>
             <li><strong>Springs, rock, loose deposits, slides:</strong> GeoCover, swisstopo. <strong>Thickness of the deposits:</strong> swisstopo model with 250 m squares.</li>
             <li><strong>Land cover:</strong> area statistics of the Federal Statistical Office, 100 m grid.</li>
             <li><strong>Tracer tests:</strong> register of the Federal Office for the Environment.</li>
             <li><strong>Weather:</strong> MeteoSwiss open data, until yesterday.</li>
           </ul>
-          <p>Everything is read live, without registration. The conductivity of
+          <p>Everything is read live, without registration, and kept in your browser for a while, so that a place opens faster the second time. The conductivity of
           each rock and deposit is a textbook value, not a measurement from the place.</p>
         </section>
         <section>
@@ -295,11 +309,19 @@
           the village are not part of the model.</p>
         </section>
         <section>
+          <h3>Films and images</h3>
+          <p>Images are PNG, films MP4 in H.265. Both have a transparent background unless you choose
+          black, white or paper. No browser can write transparency into H.265. A transparent film
+          therefore comes as two MP4 files, the picture and a matte, or as one WebM file.</p>
+        </section>
+        <section>
           <h3>Works in the landscape</h3>
-          <p>Basins, swales and terraces are smaller than a model cell. Their storage
-          and seepage are added to the cells they cover, by share of area. Where
-          the ground already takes up most rain, they change storm runoff more
-          than springs. The tool shows this as it is.</p>
+          <p>Terraces, swales, basins, ponds, ditches and fills are built into the terrain model with a
+          mesh of about half a metre and cut into the section, where a bar names them. Very narrow
+          forms on large areas are drawn a little wider than they are.</p>
+          <p>The water is still calculated in the larger cells: storage and seepage of a work are
+          added to the cells it covers, by share of area. Where the ground already takes up most
+          rain, works change storm runoff more than springs. The tool shows this as it is.</p>
           <p>Terrain can also be shaped in Rhino: export it as 3DM in LV95 minus a
           round number, change it, and load the surface with LOAD SHAPED TERRAIN.</p>
         </section>

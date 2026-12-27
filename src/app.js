@@ -1,15 +1,20 @@
 import { View, COLOURS, PASTELS, SYMBOL, css, ramp, rampCss } from './view.js';
-import { regions, feeders } from './regions.js';
+import { regions } from './regions.js';
+import { catchments, allSheds, borders, snap, wayDown, groundPath, slopeOf } from './flow.js';
+import { shapes, KIND } from './detail.js';
+import { loadBuildings, loadNames } from './buildings.js';
+import { recall, keep } from './store.js';
+import { tips } from './tips.js';
 import { toDWG } from './dwg.js';
-import { EDGES, LAYERS, DEPTH, COVERS, upstream, headDrainage } from './sim.js';
-import { loadSite, boxOf, goodCell, GEO_COLOUR } from './geo.js';
+import { EDGES, LAYERS, DEPTH, COVERS } from './sim.js';
+import { loadSite, refineSite, boxOf, goodCell, GEO_COLOUR } from './geo.js';
 import { loadWeather, yearTable, future, averaged, projected, trends, CLIMATES, dayNumber, isoOf, hydroYear } from './weather.js';
 import { makeHill, makeWeather } from './hill.js';
-import { WORKS, RULES, applyWorks, contours, traits, ruleCells, latency, suitability, supply } from './design.js';
+import { WORKS, RULES, applyWorks, designedFlow, contours, traits, ruleCells, latency, suitability, supply } from './design.js';
 import { MEASURES, meanMap, summary, ascGrid } from './compare.js';
 import { SiteMap, EXAMPLES } from './map.js';
 import { surface, readBody, toSTL, toOBJ, to3DM } from './models.js';
-import { zip, png, webm } from './capture.js';
+import { zip, png, webm, mp4 } from './capture.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
@@ -31,11 +36,12 @@ const state = {
   depth: 1.5, spacing: 15, height: -2, cover: 1,
   rule: 'soil', share: 50, low: 0, high: 4000, spare: true,
   version: 'now', ground: 'table', opacity: 100, table: false, streams: true, above: true, below: false, dots: true, others: true, dryOnes: true, sheds: 'springs', shedKind: 'under', fills: true, borders: true, minArea: 0.5,
-  contourLines: true, faces: true, drawn: true, secLine: true, snowy: false, showChart: true, showLegends: true, theme: 'paper',
+  contourLines: true, faces: true, drawn: false, ways: true, houses: true, names: true, secLine: true, snowy: false, showChart: true, showLegends: true, theme: 'paper',
   camera: 'perspective', exaggeration: 1, showSection: true, azimuth: 90, shift: 0, cut: false, stretch: 6,
   start: '2015', spin: 8, speed: 12,
   infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8,
-  coords: 'shifted', printSize: 200, printBase: 5, printScale: 1, filmWhat: 'both', filmWidth: '1920', ink: 'dark', imageWhat: 'both', imageWidth: '3840', imageInk: 'dark'
+  coords: 'shifted', printSize: 200, printBase: 5, printScale: 1, filmWhat: 'one', filmWidth: '1920', filmBack: 'transparent', alpha: 'matte', ink: 'dark', imageWhat: 'one', imageWidth: '3840', imageBack: 'transparent', imageInk: 'dark',
+  sectionHigh: 196, chartHigh: 122
 };
 let site = null, weather = null, run = null;  // run: weather the models use now
 let runs = { now: null, plan: null };         // calculated versions
@@ -46,6 +52,8 @@ let problem = '';                             // why the Swiss data is missing
 let geo = null;                               // drainage, traits and view weights of the site shown
 let chosen = null;                            // { kind: 'spring' | 'point', index, cell, x, y }
 let masks = null, maps = {}, observed = [], why = null, sec = { x: 0, y: 0, half: null }, tool = null, draft = [], film = null, ticket = 0;
+let town = { site: null, xyz: null, names: [] };  // buildings and names around
+const zoom = { section: [0, 1], chart: [0, 1] };     // shown part of the section and of the time
 
 const view = new View($('viewer'));
 
@@ -58,7 +66,7 @@ function number(panel, key, label, o) {
   const id = 'c_' + key;
   const num = el('input', { id, type: 'number', className: 'numeric-input', step: 'any' });
   const range = el('input', { type: 'range', min: 0, max: 1000, step: 1, ariaLabel: label });
-  const text = el('label', { htmlFor: id, title: o.title ?? '' });
+  const text = el('label', { htmlFor: id });
   const wrap = el('div', { className: 'control' }, el('div', { className: 'label-row' }, text, num), range);
   $(panel).append(wrap);
   const f = fields[key] = { wrap, min: o.min, max: o.max };
@@ -85,10 +93,10 @@ function buttons(panel, ...list) {
   $(panel).append(row);
 }
 
-function choice(panel, key, label, options, on, title = '') {
+function choice(panel, key, label, options, on) {
   const select = el('select', { id: 'c_' + key });
   for (const [v, t] of Object.entries(options)) select.append(el('option', { value: v, textContent: t }));
-  const wrap = el('div', { className: 'control' }, el('div', { className: 'label-row' }, el('label', { htmlFor: select.id, textContent: label, title }), select));
+  const wrap = el('div', { className: 'control' }, el('div', { className: 'label-row' }, el('label', { htmlFor: select.id, textContent: label }), select));
   $(panel).append(wrap);
   select.addEventListener('change', () => { state[key] = select.value; on?.(true); });
   fields[key] = { wrap, select, sync: () => { select.value = state[key]; } };
@@ -119,18 +127,19 @@ function buildControls() {
   // 1.1 Place
   buttons('panelPlace', ['CHOOSE A PLACE ON THE MAP', () => map.open(), 'mapButton']);
   choice('panelPlace', 'place', 'PLACE', { feldis: 'FELDIS · SLOPE', domleschg: 'DOMLESCHG · VALLEY', hill: 'SIMPLE HILLSIDE', own: 'OWN PLACE' }, () => { if (state.place === 'own') map.open(); else openPlace(state.place); });
-  number('panelPlace', 'cell', 'CELL SIZE', { unit: 'm', min: 5, max: 300, log: true, on: (d) => { if (d && request) load({ ...request, cell: state.cell }, true); }, title: 'Small cells for a slope, large ones for a valley. Half the cell size takes four times as long.' });
+  number('panelPlace', 'cell', 'CELL SIZE', { unit: 'm', min: 5, max: 300, log: true, on: (d) => { if (d && request) load({ ...request, cell: state.cell }, true); } });
   buttons('panelPlace', ['OPEN A DETAIL', () => setTool('detail'), 'detailButton'], ['BACK TO THE VALLEY', back, 'backButton']);
   note('panelPlace', 'siteNote');
+  note('panelPlace', 'siteMore');
 
   // 1.2 Drought
   $('panelDrought').append(el('canvas', { id: 'years' }));
   note('panelDrought', 'yearNote');
-  choice('panelDrought', 'pick', 'SPRINGS', { captured: 'ALL CAPTURED', group: 'ABOVE FELDIS', all: 'ALL SPRINGS', one: 'THE CLICKED ONE' }, () => { why = null; if (state.pick !== 'one') chosen = masks = null; redraw(); });
+  choice('panelDrought', 'pick', 'SPRINGS', { captured: 'ALL CAPTURED', group: 'ABOVE FELDIS', all: 'ALL SPRINGS', one: 'THE CLICKED ONE' }, () => { why = null; if (state.pick !== 'one') { chosen = masks = null; view.setPath([], 1); } redraw(); });
   buttons('panelDrought', ['WHY SO LITTLE WATER?', explain, 'whyButton']);
   note('panelDrought', 'whyNote');
   title('panelDrought', 'UPCOMING DROUGHTS');
-  choice('panelDrought', 'ahead', 'WEATHER FROM NOW ON', { none: 'STOP TODAY', last: 'THE LAST YEAR AGAIN', dry: 'A DRY YEAR', average: 'AN AVERAGE YEAR', wet: 'A WET YEAR', 2003: 'THE YEAR 2003', 2018: 'THE YEAR 2018', 2022: 'THE YEAR 2022' }, (d) => { if (state.ahead !== 'none') state.horizon = '0'; redo(d); }, 'Hydrological years, October to September.');
+  choice('panelDrought', 'ahead', 'WEATHER FROM NOW ON', { none: 'STOP TODAY', last: 'THE LAST YEAR AGAIN', dry: 'A DRY YEAR', average: 'AN AVERAGE YEAR', wet: 'A WET YEAR', 2003: 'THE YEAR 2003', 2018: 'THE YEAR 2018', 2022: 'THE YEAR 2022' }, (d) => { if (state.ahead !== 'none') state.horizon = '0'; redo(d); });
   number('panelDrought', 'aheadYears', 'REPEATED FOR', { unit: 'YEARS', min: 1, max: 6, round: 1, on: redo });
   choice('panelDrought', 'climate', 'CLIMATE', { now: 'AS MEASURED', two: '2 °C WARMER WORLD', three: '3 °C WARMER WORLD', own: 'OWN VALUES' }, () => { if (CLIMATES[state.climate]) Object.assign(state, CLIMATES[state.climate]); syncAll(); calculate(); });
   const own = (d) => { if (d) { state.climate = 'own'; syncAll(); calculate(); } };
@@ -143,10 +152,11 @@ function buildControls() {
   // 2.1 Maps of the ground
   choice('panelMaps', 'ground', 'GROUND SHOWS', { table: 'DEPTH TO WATER TABLE', soil: 'SOIL MOISTURE', stress: 'DROUGHT STRESS OF PLANTS', recharge: 'WATER REACHING THE WATER TABLE', latency: 'TIME UNTIL IT COMES OUT', suit: 'WHERE HOLDING WATER HELPS', diff: 'DIFFERENCE MAP', snow: 'SNOW', geology: 'GEOLOGY', cover: 'LAND COVER', plain: 'TERRAIN ONLY' }, () => { if (state.ground === 'diff') setMode('diff'); else { notes(); redraw(); } });
   choice('panelMaps', 'sheds', 'WATERSHEDS', { springs: 'OF THE CHOSEN SPRINGS', all: 'ALL IN THE AREA', none: 'HIDE' }, () => { notes(); redraw(); });
+  check('panelMaps', 'ways', 'LINES ALONG THE WAY OF THE WATER', draw);
   choice('panelMaps', 'shedKind', 'WATER THAT FLOWS', { under: 'IN THE GROUND', surface: 'ON THE SURFACE' }, () => redraw());
-  number('panelMaps', 'minArea', 'WATERSHEDS LARGER THAN', { unit: 'km²', min: 0.02, max: 50, log: true, on: () => { maps.sheds = null; redraw(); } });
+  number('panelMaps', 'minArea', 'WATERSHEDS LARGER THAN', { unit: 'km²', min: 0.02, max: 50, log: true, on: () => redraw() });
   choice('panelMaps', 'chart', 'CHART SHOWS', { springs: 'YIELD OF THE SPRINGS', groundwater: 'STORED GROUNDWATER', runoff: 'RUNOFF', deficit: 'WATER PLANTS LACK' }, draw);
-  note('panelMaps', 'mapNote', 'Click a spring or any other point in the model for its own watershed.');
+  note('panelMaps', 'mapNote', 'Click any point in the model: the blue line shows where rain on the surface runs, the plum line where the water in the ground goes and comes out.');
 
   // 2.2 Projection
   choice('panelFuture', 'horizon', 'CALCULATE UNTIL', { 0: 'TODAY', 2050: '2050', 2075: '2075', 2100: '2100', 2126: '2126 · 100 YEARS' }, () => {
@@ -155,14 +165,14 @@ function buildControls() {
     goal = null; calculate();
   });
   choice('panelFuture', 'path', 'CLIMATE', { trend: 'MEASURED TREND CONTINUES', today: 'STAYS AS IT IS TODAY', two: '2 °C WARMER WORLD', three: '3 °C WARMER WORLD' }, redo);
-  number('panelFuture', 'seed', 'ORDER OF THE YEARS, NO.', { min: 1, max: 20, round: 1, on: redo, title: 'Which real years follow each other is drawn by lot. Another number gives another order, in the same climate.' });
+  number('panelFuture', 'seed', 'ORDER OF THE YEARS, NO.', { min: 1, max: 20, round: 1, on: redo });
   note('panelFuture', 'futureNote');
   $('panelFuture').append(el('div', { id: 'futureTable' }));
 
   // 2.3 Difference maps
   choice('panelCompare', 'compare', 'COMPARE', { design: 'DESIGN − AS IT IS, SAME DATE', time: 'SHOWN DATE − TODAY, AS IT IS', both: 'DESIGN AT SHOWN DATE − AS IT IS TODAY' }, () => setMode('diff'));
   choice('panelCompare', 'measure', 'OF THE', Object.fromEntries(Object.entries(MEASURES).map(([k, m]) => [k, m.label])), () => setMode('diff'));
-  choice('panelCompare', 'window', 'MEAN OF', { 0: 'THE SHOWN STATE', 1: 'ONE YEAR', 10: 'TEN YEARS', 30: 'THIRTY YEARS' }, () => setMode('diff'), 'A mean over thirty years shows the change of the climate, a single state also the weather of the moment.');
+  choice('panelCompare', 'window', 'MEAN OF', { 0: 'THE SHOWN STATE', 1: 'ONE YEAR', 10: 'TEN YEARS', 30: 'THIRTY YEARS' }, () => setMode('diff'));
   note('panelCompare', 'compareNote');
 
   // 2.4 Section
@@ -170,13 +180,14 @@ function buildControls() {
   number('panelSection', 'shift', 'MOVE SIDEWAYS', { unit: '%', min: -70, max: 70, round: 1, on: () => { moveSection(); sectionChanged(); } });
   buttons('panelSection', ['DRAW A NEW LINE', () => setTool('section'), 'sectionButton'], ['FULL LENGTH', () => { sec.half = null; sectionChanged(); }]);
   buttons('panelSection', ['WEST – EAST', () => { state.azimuth = 90; sec.half = null; sectionChanged(); }], ['SOUTH – NORTH', () => { state.azimuth = 0; sec.half = null; sectionChanged(); }]);
+  buttons('panelSection', ['ZOOM IN', () => zoomBy('section', 0.5, 0.5)], ['WHOLE SECTION', () => resetZoom('section')]);
   number('panelSection', 'stretch', 'DEPTH IN THE PICTURE ×', { min: 1, max: 20, round: 1, on: draw });
   check('panelSection', 'cut', 'CUT THE MODEL OPEN ALONG IT', () => { cut(); redraw(); });
   buttons('panelSection', ['SECTION AS DWG', exportSection]);
   note('panelSection', 'sectionNote', 'In the model, drag the middle handle to move the line and an end handle to turn or shorten it.');
 
   // 2.5 Supply
-  number('panelSupply', 'demand', 'DEMAND', { unit: 'm³ / DAY', min: 0, max: 5000, round: 1, on: draw, title: 'Water a village or farm needs from the chosen springs. 0 switches this off.' });
+  number('panelSupply', 'demand', 'DEMAND', { unit: 'm³ / DAY', min: 0, max: 5000, round: 1, on: draw });
   number('panelSupply', 'tank', 'STORAGE', { unit: 'm³', min: 0, max: 100000, round: 10, on: draw });
   note('panelSupply', 'supplyNote');
   title('panelSupply', 'MEASURED YIELD');
@@ -185,7 +196,7 @@ function buildControls() {
   // 3.1 Draw
   const grid = el('div', { className: 'tool-grid' });
   for (const [key, t] of Object.entries(WORKS)) {
-    const b = el('button', { type: 'button', title: t.hint }); b.append(el('i'), t.label); b.firstChild.style.background = css(t.colour);
+    const b = el('button', { type: 'button' }); b.append(el('i'), t.label); b.dataset.tip = t.hint; b.firstChild.style.background = css(t.colour);
     b.addEventListener('click', () => setTool(tool === key ? null : key)); t.button = b; grid.append(b);
   }
   $('panelDraw').append(grid);
@@ -199,8 +210,8 @@ function buildControls() {
   // 3.2 Strategy
   choice('panelStrategy', 'rule', 'STRATEGY', Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, r.label])), draw);
   number('panelStrategy', 'share', 'SHARE OF SUITABLE LAND', { unit: '%', min: 5, max: 100, round: 5, on: draw });
-  number('panelStrategy', 'low', 'FROM', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
-  number('panelStrategy', 'high', 'UP TO', { unit: 'm a.s.l.', min: 0, max: 4500, round: 10, on: draw });
+  number('panelStrategy', 'low', 'FROM', { unit: 'm.ü.M.', min: 0, max: 4500, round: 10, on: draw });
+  number('panelStrategy', 'high', 'UP TO', { unit: 'm.ü.M.', min: 0, max: 4500, round: 10, on: draw });
   check('panelStrategy', 'spare', 'LEAVE OUT MAPPED SLIDES', draw);
   note('panelStrategy', 'ruleNote');
   buttons('panelStrategy', ['ADD STRATEGY', () => addWork({ type: 'rule', rule: state.rule, share: state.share, low: state.low, high: state.high, spare: state.spare })], ['WHERE DOES IT HELP?', () => { state.ground = state.ground === 'suit' ? 'table' : 'suit'; syncAll(); }, 'suitButton']);
@@ -225,11 +236,14 @@ function buildControls() {
   check('panelLook', 'dryOnes', 'DRY SPRINGS', draw);
   check('panelLook', 'fills', 'WATERSHEDS AS SURFACES', draw);
   check('panelLook', 'borders', 'BORDERS OF THE WATERSHEDS', draw);
+  title('panelLook', 'ORIENTATION');
+  check('panelLook', 'houses', 'BUILDINGS', draw);
+  check('panelLook', 'names', 'NAMES OF PLACES', draw);
   title('panelLook', 'GROUND');
   number('panelLook', 'opacity', 'GROUND OPACITY', { unit: '%', min: 0, max: 100, round: 5, on: draw });
   check('panelLook', 'contourLines', 'CONTOUR LINES', draw);
   check('panelLook', 'faces', 'CUT FACES OF THE BLOCK', draw);
-  check('panelLook', 'drawn', 'DRAWN WORKS', draw);
+  check('panelLook', 'drawn', 'OUTLINES OF THE WORKS', () => { drawWorks(); redraw(); });
   check('panelLook', 'secLine', 'SECTION LINE', draw);
   title('panelLook', 'PICTURE');
   check('panelLook', 'showSection', 'SECTION PANEL', () => { layout(); redraw(); });
@@ -237,11 +251,11 @@ function buildControls() {
   check('panelLook', 'showLegends', 'LEGENDS', () => { layout(); redraw(); });
   choice('panelLook', 'theme', 'BACKGROUND', { paper: 'PAPER', dark: 'DARK' }, () => { layout(); redraw(); });
   choice('panelLook', 'camera', 'VIEW', { perspective: 'PERSPECTIVE', top: 'TOP VIEW, ORTHOGRAPHIC' }, () => { layout(); fit(); });
-  number('panelLook', 'exaggeration', 'HEIGHTS ×', { min: 0.5, max: 4, round: 0.1, on: () => { view.exaggeration = state.exaggeration; view.buildContours(geo.valid); drops.frame = null; overlayKey = ''; drawWorks(); redraw(); } });
+  number('panelLook', 'exaggeration', 'HEIGHTS ×', { min: 0.5, max: 4, round: 0.1, on: () => { view.exaggeration = state.exaggeration; view.raise(); if (geo.fl) view.buildStreams(geo.fl.channels); view.buildContours(view.valid); drops.frame = null; overlayKey = ''; drawWorks(); redraw(); } });
 
   // 5.1 Weather and time
   choice('panelTime', 'start', 'START IN', Object.fromEntries([1972, 1980, 1990, 2000, 2005, 2010, 2015, 2018, 2020, 2023].map((y) => [y, y])), redo);
-  number('panelTime', 'spin', 'YEARS BEFORE THE START', { min: 1, max: 30, round: 1, on: redo, title: 'The groundwater needs years to find its level. These years are calculated first and not shown.' });
+  number('panelTime', 'spin', 'YEARS BEFORE THE START', { min: 1, max: 30, round: 1, on: redo });
   number('panelTime', 'speed', 'PLAYBACK', { unit: 'WEEKS / s', min: 1, max: 60, log: true });
   note('panelTime', 'weatherNote');
 
@@ -253,7 +267,7 @@ function buildControls() {
   number('panelGround', 'poresLoose', 'PORES, LOOSE GROUND', { unit: '%', min: 2, max: 35, round: 1, on: redo });
   number('panelGround', 'rock', 'CONDUCTIVITY, ROCK ×', { min: 0.05, max: 20, log: true, on: redo });
   number('panelGround', 'poresRock', 'PORES AND CRACKS, ROCK', { unit: '%', min: 0.3, max: 15, round: 0.1, on: redo });
-  number('panelGround', 'decay', 'ROCK TIGHTENS WITHIN', { unit: 'm', min: 5, max: 100, round: 1, on: redo, title: 'Depth over which the conductivity of the rock falls to a third.' });
+  number('panelGround', 'decay', 'ROCK TIGHTENS WITHIN', { unit: 'm', min: 5, max: 100, round: 1, on: redo });
   number('panelGround', 'degreeDay', 'SNOW MELT', { unit: 'mm PER °C AND DAY', min: 1, max: 8, round: 0.1, on: redo });
   buttons('panelGround', ['DEFAULT VALUES', () => { Object.assign(state, { infiltration: 1, bypass: 10, fieldWater: 17, loose: 1, poresLoose: 20, rock: 1, poresRock: 5, decay: 25, degreeDay: 3.8 }); syncAll(); calculate(); }]);
 
@@ -270,23 +284,27 @@ function buildControls() {
   buttons('panelExport', ['STL FOR 3D PRINT', () => exportModel('stl')]);
 
   // 6.2 Film, 6.3 images
-  const what = { both: '3D VIEW, SECTION, CHART', view: '3D VIEW', section: 'SECTION' }, wide = { screen: 'AS ON SCREEN', 1920: '1920 px', 3840: '3840 px' }, ink = { dark: 'DARK', light: 'LIGHT' };
+  const what = { one: 'WHOLE PICTURE', view: '3D VIEW', section: 'SECTION', chart: 'CHART', both: 'EACH IN ITS OWN FILE' }, wide = { screen: 'AS ON SCREEN', 1920: '1920 px', 3840: '3840 px' }, ink = { dark: 'DARK', light: 'LIGHT' }, behind = { transparent: 'TRANSPARENT', black: 'BLACK', white: 'WHITE', paper: 'PAPER' };
   choice('panelFilm', 'filmWhat', 'CAPTURE', what);
   choice('panelFilm', 'filmWidth', 'WIDTH', wide);
-  choice('panelFilm', 'ink', 'LINES AND TEXT', ink, draw);
-  buttons('panelFilm', ['RECORD WEBM', () => record('webm'), 'webmButton'], ['PNG SEQUENCE', () => record('png'), 'sequenceButton']);
-  note('panelFilm', 'filmNote', 'The background is transparent. Recording starts at the shown date and ends at the end of the timeline or with STOP.');
+  choice('panelFilm', 'filmBack', 'BACKGROUND', behind, notes);
+  choice('panelFilm', 'alpha', 'TRANSPARENCY AS', { matte: 'MP4 H.265 + MATTE FILM', webm: 'WEBM, ONE FILE', png: 'PNG SEQUENCE' }, notes);
+  choice('panelFilm', 'ink', 'LINES AND TEXT', ink);
+  buttons('panelFilm', ['RECORD', record, 'recordButton']);
+  note('panelFilm', 'filmNote');
   choice('panelImages', 'imageWhat', 'CAPTURE', what);
   choice('panelImages', 'imageWidth', 'WIDTH', wide);
+  choice('panelImages', 'imageBack', 'BACKGROUND', behind, notes);
   choice('panelImages', 'imageInk', 'LINES AND TEXT', ink);
-  buttons('panelImages', ['SAVE IMAGES', saveImages], ['DIFFERENCE MAP', mapImage]);
-  note('panelImages', 'imageNote', 'PNG with transparent background. Hide what you do not need under 4 APPEARANCE first.');
+  buttons('panelImages', ['SAVE PNG', saveImages], ['DIFFERENCE MAP', mapImage]);
+  note('panelImages', 'imageNote', 'Hide what you do not need under 4 APPEARANCE first.');
 }
 
 // ------------------------------------------------------------------- place
 
 async function openPlace(name) {
   if (name === 'hill') {
+    ticket++; stopRuns(); loading(null); town.load?.stop(); town = { site: null, xyz: null, names: [] };
     parent = null; request = null; ops = []; site = makeHill(); weather = makeWeather();
     Object.assign(state, { cell: site.dx, low: 0, high: 4000, start: '2015' });
     opened(true); return;
@@ -304,28 +322,77 @@ const moved = (list, from, to) => list.map((o) => {
   return { ...o };
 });
 
-async function load(req, keep = false) {
-  const id = ++ticket, old = site;
-  stopRuns(); setPlaying(false);
+async function load(req, stay = false) {
+  const id = ++ticket, old = site, mine = () => id === ticket, part = {};
+  stopRuns(); setPlaying(false); setStatus('LOADING');
+  const step = (name, share = 1) => { if (!mine()) return; part[name.split(' ')[0]] = [name, share]; loading(req, part); };
   try {
-    setStatus('LOADING TERRAIN AND GEOLOGY');
-    const s = await loadSite(req, (t) => { if (id === ticket) setStatus('LOADING ' + t); });
-    if (id !== ticket) return;
+    const key = 'site 3 ' + JSON.stringify([req.polygon, req.cell]);
+    let s = await recall(key, 24 * 60); if (!mine()) return;
+    if (!s) {
+      loading(req, part);
+      s = await loadSite(req, step, (g) => { if (mine() && !stay) preview(g); }); if (!mine()) return;
+      if (!s.missing.length) keep(key, s);
+    }
     const [e0, n0, e1, n1] = boxOf(req.polygon), near = s.springs.filter((q) => q.captured), l = near.length ? near : s.springs;
-    const z = l.length ? l.reduce((a, q) => a + q.z, 0) / l.length : s.z.reduce((a, v) => a + v, 0) / s.z.length;
-    const w = await loadWeather((e0 + e1) / 2, (n0 + n1) / 2, z, (t) => { if (id === ticket) setStatus('LOADING ' + t); });
-    if (id !== ticket) return;
-    if (keep && old) ops = moved(ops, old, s);
+    const z = l.length ? l.reduce((a, q) => a + q.z, 0) / l.length : s.z.reduce((a, v) => a + v, 0) / s.z.length, at = [(e0 + e1) / 2, (n0 + n1) / 2, z].map(Math.round), wkey = 'weather 2 ' + at.join();
+    let w = await recall(wkey, 10); if (!mine()) return;
+    if (!w) { step('WEATHER', 0.3); w = await loadWeather(...at, (t) => step('WEATHER', 0.6)); if (!mine()) return; keep(wkey, w); }
+    if (stay && old) ops = moved(ops, old, s);
     problem = ''; site = s; weather = w; request = req; state.cell = s.dx; state.place = req.name ?? 'own';
-    opened(!keep, old);
+    opened(!stay, old); loading(null); around(s, key); closer(s, key);
   } catch (e) {
     console.error(e);
-    if (id !== ticket) return;
-    if (!site) { state.place = 'hill'; problem = e.message; await openPlace('hill'); } else { setStatus('ERROR · ' + e.message); syncAll(); }
+    if (!mine()) return;
+    loading(null);
+    if (!site) { state.place = 'hill'; problem = e.message; await openPlace('hill'); } else { setStatus('ERROR · ' + e.message); if (!geo) rebuildGeo(); syncAll(); }
   }
 }
 
+/** What is being read, on a card over the model. */
+function loading(req, part = {}) {
+  $('loading').classList.toggle('hidden', !req); if (!req) return;
+  $('loadTitle').textContent = { feldis: 'FELDIS / VEULDEN', domleschg: 'DOMLESCHG' }[req.name] ?? 'NEW PLACE';
+  const names = { TERRAIN: 'Terrain', GEOLOGY: 'Rock, deposits, springs, land cover', WEATHER: 'Rain and temperature since the 1970s' }, share = (k) => part[k]?.[1] ?? 0;
+  $('loadList').replaceChildren(...Object.entries(names).map(([k, t]) => el('div', { className: share(k) >= 1 ? 'done' : share(k) > 0 ? 'now' : '' }, el('span', { textContent: t }), el('span', { textContent: share(k) >= 1 ? '✓' : share(k) > 0 ? Math.round(100 * share(k)) + ' %' : '' }))));
+  $('loadBar').style.width = 100 * (0.55 * share('TERRAIN') + 0.25 * share('GEOLOGY') + 0.2 * share('WEATHER')) + '%';
+}
+
+/** The bare terrain, while everything else is still on its way. */
+let early = false;
+function preview(g) {
+  early = true; town.load?.stop(); town = { site: null, xyz: null, names: [] }; geo = null; chosen = masks = null; asking = null; overlayKey = ''; view.exaggeration = state.exaggeration; view.build({ ...g, springs: [], drops: 6000 }); view.buildContours(g.valid); view.skirt.visible = view.table.visible = false; labels(true); fit(); rise();
+}
+/** The land grows out of the paper once. */
+let risen = 0;
+function rise() { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; risen = performance.now(); view.group.scale.y = 0.02; }
+function rising(now) { if (!risen) return; const t = Math.min(1, (now - risen) / 1100); view.group.scale.y = 0.02 + 0.98 * (1 - (1 - t) ** 3); view.dirty = true; if (t === 1) risen = 0; }
+
+/** Buildings and names, read after the model is there. */
+async function around(s, key) {
+  town.load?.stop(); town = { site: s, xyz: null, names: [] }; view.setHouses(null); labels(true); const T = town, F = s.fine;
+  const ground = (x, y) => { const i = Math.floor(x / F.dx), j = Math.floor(y / F.dx), c = (((i / F.fold) | 0) + ((j / F.fold) | 0) * s.nx); return i < 0 || j < 0 || i >= F.nx || j >= F.ny || !s.inside[c] ? NaN : F.z[i + j * F.nx]; };
+  recall('names ' + key, 24 * 60).then(async (n) => { n ??= await loadNames(s).then((v) => { keep('names ' + key, v); return v; }); if (town === T) { T.names = n; labels(true); redraw(); } }).catch((e) => console.warn(e));
+  try {
+    let h = await recall('houses ' + key, 24 * 60); if (town !== T) return;
+    if (!h) { T.load = loadBuildings(s, ground); h = await T.load.ready; if (h.count) keep('houses ' + key, h); }
+    if (town !== T) return; T.xyz = h.xyz; T.count = h.count; view.setHouses(h.xyz); redraw(); notes();
+  } catch (e) { console.warn('buildings', e); }
+}
+
+/** A valley starts with coarse heights; closer ones follow and sharpen terrain and watersheds. */
+async function closer(s, key) {
+  if (s.dx < 75 || s.close) return;
+  try {
+    const r = await refineSite(s, (f) => { if (site === s) $('siteMore').textContent = `Reading closer heights for exact watersheds: ${Math.round(100 * f)} %.`; }); if (!r) return;
+    s.flow = r.flow; s.fine = { ...s.fine, z: r.fine }; s.close = true; if (!s.missing.length) keep(key, s); if (site !== s) return;
+    if (runs.plan && ops.length) runs.plan.site.fine = applyWorks(s, ops).fine;
+    $('siteMore').textContent = ''; geo = null; rebuildGeo(); redraw();
+  } catch (e) { console.warn('closer heights', e); if (site === s) $('siteMore').textContent = ''; }
+}
+
 function opened(fresh, old = null) {
+  resetZoom('section'); resetZoom('chart');
   chosen = null; masks = null; maps = {}; why = null; frame = 0; overlayKey = ''; geo = null; goal = null; runs = { now: null, plan: null };
   variants = []; // figures of another area or cell size cannot be compared
   if (fresh) { observed = state.place === 'feldis' ? FELDIS.map(([d, v]) => [dayNumber(d), v]) : []; state.pick = state.place === 'feldis' ? 'group' : site.springs.some((s) => s.captured) ? 'captured' : 'all'; state.demand = 0; }
@@ -341,7 +408,7 @@ function opened(fresh, old = null) {
   }
   syncShift();
   state.version = 'now';
-  rebuildGeo(); fit(); syncAll(); calculate(true);
+  rebuildGeo(); if (!early) { fit(); if (fresh) rise(); } early = false; syncAll(); calculate(true);
 }
 
 /** Two corners in the valley become a model of their own with finer cells. */
@@ -398,17 +465,17 @@ function begin(name, s) {
       r.days.set(f.days, r.n * C); r.flows.set(f.flows, r.n * s.springs.length); r.n += f.days.length / C;
       delete f.days; delete f.flows; r.frames.push(f);
       // Stay at the date that was shown before the calculation.
-      if (name === state.version && !playing) frame = Math.max(0, r.frames.findLastIndex((q) => q.day <= (goal ?? run.measured) + 3));
-      const t = $('timeline'); t.max = Math.max(0, r.frames.length - 1); t.disabled = r.frames.length < 2; t.value = frame;
+      if (r === shownRun() && !playing) frame = Math.max(0, r.frames.findLastIndex((q) => q.day <= (goal ?? run.measured) + 3));
+      if (r === shownRun()) { const t = $('timeline'); t.max = Math.max(0, r.frames.length - 1); t.disabled = r.frames.length < 2; t.value = frame; }
       if (performance.now() - drawn > 400) { drawn = performance.now(); redraw(); }
     }
-    setStatus(`CALCULATING ${Math.round(100 * Math.min(...['now', 'plan'].filter((k) => runs[k]).map((k) => runs[k].done)))} %`);
+    const done = Math.min(...['now', 'plan'].filter((k) => runs[k]).map((k) => runs[k].done)); setStatus(`CALCULATING ${Math.round(100 * done)} %`); $('progress').style.width = 100 * done + '%'; $('progress').classList.remove('hidden');
   };
   r.worker.postMessage({ site: slim(s), params: params(), w: slimWeather(run), from, spin: state.spin, every });
 }
 let drawn = 0;
 let goal = null; // date to return to
-function finished() { setStatus(playing ? 'RUNNING' : 'READY'); notes(); }
+function finished() { $('progress').classList.add('hidden'); setStatus(playing ? 'RUNNING' : 'READY'); notes(); }
 
 /** Repeats the last dry stretch with average weather to see what the drought is made of. */
 function explain() {
@@ -464,7 +531,8 @@ const meanOf = (a, i0, i1) => { let s = 0, n = 0; for (let i = Math.max(0, i0); 
 
 // ----------------------------------------------------------------- drawing
 
-const shownRun = () => runs[state.version] ?? runs.now;
+/** While a design is still being calculated, the water of the land as it is stands in for it. */
+const shownRun = () => { const r = runs[state.version]; return r?.frames.length && (r === runs.now || r.ready || r.frames.at(-1).day >= (goal ?? run.measured)) ? r : runs.now; };
 const shownFrame = () => { const r = shownRun(); return r?.frames[Math.min(frame, r.frames.length - 1)]; };
 let pending = false;
 const redraw = () => { pending = true; };
@@ -476,31 +544,49 @@ function rebuildGeo() {
   const T = traits(s), F = s.fine, valid = new Uint8Array(F.nx * F.ny);
   const cellOf = (c) => (((c % F.nx) / F.fold) | 0) + ((Math.floor(c / F.nx) / F.fold) | 0) * s.nx;
   for (let c = 0; c < valid.length; c++) valid[c] = s.inside[cellOf(c)];
-  geo = { site: s, traits: T, to: T.to, order: T.order, valid, cellOf, weights: View.weights(F.nx, F.ny, F.fold, s.nx, s.inside), deep: new Float32Array(valid.length), rgb: new Float32Array(3 * s.nx * s.ny) };
+  geo = { site: s, traits: T, to: T.to, order: T.order, valid, cellOf, fl: null, weights: View.weights(F.nx, F.ny, F.fold, s.nx, s.inside), deep: new Float32Array(valid.length), rgb: new Float32Array(3 * s.nx * s.ny) };
   view.exaggeration = state.exaggeration;
-  view.build({ nx: F.nx, ny: F.ny, dx: F.dx, z: F.z, valid, fold: F.fold, springs: s.springs, drops: 6000 });
-  view.buildStreams(T.to, s.nx, s.inside); view.buildContours(valid); overlayKey = '';
-  maps = {}; if (chosen) choose(chosen); drops.above.length = drops.below.length = 0;
+  view.build({ nx: F.nx, ny: F.ny, dx: F.dx, z: F.raw ?? F.z, valid, fold: F.fold, springs: s.springs, drops: 6000 });
+  if (town.xyz && town.site === site) view.setHouses(town.xyz);
+  showWorks(); view.buildContours(valid); overlayKey = ''; ways(geo, s === site ? site.flow : designedFlow(site, ops));
+  maps = {}; if (chosen) choose(chosen); drops.above.length = drops.below.length = 0; drops.frame = null;
   drawWorks(); if (state.cut) cut();
 }
+
+/** The works as shapes in the terrain. now: before the design has been calculated. */
+function showWorks(now = false) { const list = ops.filter((o) => o.points); view.setDetail(list.length && (now || state.version === 'plan') ? (base, grain) => shapes(list, base, grain) : null); }
+
+// The ways of the water are calculated beside the model on a much finer grid.
+let flowWorker = null, flowJobs = new Map(), flowId = 0;
+function askFlow(q, transfer = []) {
+  if (!flowWorker) { flowWorker = new Worker(new URL('./flowworker.js', import.meta.url), { type: 'module' }); flowWorker.onmessage = ({ data }) => { const j = flowJobs.get(data.id); flowJobs.delete(data.id); if (data.error) j?.[1](new Error(data.error)); else j?.[0](data); }; }
+  return new Promise((...j) => { flowJobs.set(++flowId, j); flowWorker.postMessage({ ...q, id: flowId }, transfer); });
+}
+async function ways(g, F) {
+  try {
+    const known = F === site.flow && F.known, r = known || await askFlow({ type: 'surface', grid: { nx: F.nx, ny: F.ny, dx: F.dx, z: F.z, inside: F.inside }, least: Math.max(8e3, 120 * F.dx ** 2), gap: (Math.max(F.nx, F.ny) * F.dx) / 64 });
+    if (F === site.flow) Object.defineProperty(F, 'known', { value: r, configurable: true, enumerable: false });
+    if (geo !== g) return;
+    // Every point of a stream takes its water from the model cell with the most similar catchment.
+    const s = g.site, A = g.traits.area, c = r.channels, n = c.x.length, from = new Int32Array(n), part = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const i = Math.floor(c.x[k] / s.dx), j = Math.floor(c.y[k] / s.dx); let best = -1, d = Infinity;
+      for (let v = Math.max(0, j - 1); v <= Math.min(s.ny - 1, j + 1); v++) for (let u = Math.max(0, i - 1); u <= Math.min(s.nx - 1, i + 1); u++) { const q = u + v * s.nx, e = Math.abs(Math.log(A[q] / c.area[k])) + (u === i && v === j ? 0 : 0.15); if (s.inside[q] && e < d) { d = e; best = q; } }
+      from[k] = Math.max(0, best); part[k] = best < 0 ? 0 : Math.max(0.1, Math.min(1.5, c.area[k] / A[best]));
+    }
+    g.fl = { ...r, from, part }; view.buildStreams(c); drops.frame = null; drops.above.length = 0; overlayKey = ''; if (chosen) choose(chosen); redraw();
+  } catch (e) { console.warn('ways of the water', e); }
+}
+
 
 function cut() {
   overlayKey = '';
   if (!state.cut) { view.setCut(geo.valid); view.buildContours(geo.valid); return; }
-  const [[ax, ay], [bx, by]] = sectionLine(), F = geo.site.fine, v = geo.valid.slice();
+  const [[ax, ay], [bx, by]] = sectionLine(), F = geo.site.fine, v = geo.valid.slice(); overlayKey = '';
   for (let c = 0; c < v.length; c++) { const x = ((c % F.nx) + 0.5) * F.dx, y = (Math.floor(c / F.nx) + 0.5) * F.dx; if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) v[c] = 0; }
   view.setCut(v); view.buildContours(v);
 }
 
-function sheds() {
-  if (maps.sheds) return maps.sheds;
-  const { to, order, traits: T } = geo, label = new Int32Array(to.length).fill(-1); let next = 0;
-  // From the outlets upwards: a new watershed begins where a branch is large enough.
-  const inflow = new Int32Array(to.length).fill(-1);
-  for (const c of order) if (to[c] >= 0 && (inflow[to[c]] < 0 || T.area[c] > T.area[inflow[to[c]]])) inflow[to[c]] = c;
-  for (let k = order.length - 1; k >= 0; k--) { const c = order[k], t = to[c]; label[c] = t < 0 ? (T.area[c] > state.minArea * 1e6 ? next++ : -1) : inflow[t] !== c && T.area[c] > state.minArea * 1e6 ? next++ : label[t]; }
-  return (maps.sheds = label);
-}
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 const GEO_RGB = Object.fromEntries(Object.entries(GEO_COLOUR).map(([k, v]) => [k, rgbOf(v)]));
 
@@ -576,30 +662,61 @@ function groundColours(r, f) {
   };
 }
 
-/** Watersheds to draw as surfaces: areas on the fine grid, their colours and outlines. */
-let overlay = [], overlayKey = '', overlayAt = 0;
-function areas(r, f) {
-  const s = geo.site, on = picked(s), mode = state.sheds === 'springs' && chosen && masks ? 'chosen' : state.sheds, moving = mode === 'springs' && state.shedKind === 'under';
-  const key = [mode, state.shedKind, state.minArea, chosen?.cell, chosen?.kind, on.length, on[0], state.version, state.cut, state.exaggeration, moving ? f.day : ''].join();
-  // The border of a groundwater catchment moves slowly: twice a second is enough while playing.
-  if (key === overlayKey || (playing && overlayKey && performance.now() - overlayAt < 500)) return;
-  overlayKey = key; overlayAt = performance.now();
-  const F = s.fine, make = (label, colour) => ({ ...regions(label, s.nx, s.ny, F.fold), colour }), of = (m) => Int32Array.from(m, (v) => (v ? 0 : -1));
-  if (mode === 'none' || (mode === 'springs' && !on.length)) overlay = [];
-  else if (mode === 'all') overlay = [make(sheds(), (l) => PASTELS[l % PASTELS.length])];
-  else if (mode === 'chosen') overlay = [...(masks.under ? [make(of(masks.under), () => COLOURS.under)] : []), make(of(masks.surface), () => COLOURS.surface)];
-  else {
-    const sources = on.map((i) => ({ cell: s.springs[i].cell, id: i })); let to = geo.to, order = geo.order;
-    if (moving) { const h = new Float64Array(s.z.length); for (const c of geo.order) h[c] = s.z[c] - f.depth[c] / 100; ({ to, order } = headDrainage(h, geo.order, s.nx, s.ny, s.inside)); }
-    overlay = [make(feeders(to, order, sources), (l) => PASTELS[on.indexOf(l) % PASTELS.length])];
+/** Watersheds as a picture on the ground, with their borders and the ways of the water. */
+let overlayKey = '', overlayAt = 0, picture = null, asking = null;
+const headOf = (f) => { const s = geo.site, h = new Float64Array(s.z.length); for (let c = 0; c < h.length; c++) h[c] = s.z[c] - f.depth[c] / 100; return h; };
+/** Springs that draw groundwater now. Those that are not chosen take theirs away without a colour. */
+function sinks(f, flow, on) { const s = geo.site, mine = new Set(on); return s.springs.flatMap((q, i) => ((flow[i] ?? 0) > 0.05 ? [{ x: q.e - s.E, y: q.n - s.N, id: mine.has(i) ? i : -1 }] : [])); }
+const inSight = (l) => { const F = geo.site.fine, ok = (x, y) => { const a = Math.floor(x / F.dx), b = Math.floor(y / F.dx); return a >= 0 && b >= 0 && a < F.nx && b < F.ny && !!view.valid[a + b * F.nx]; }, out = []; for (let i = 0; i < l.length; i += 4) if (ok(l[i], l[i + 1]) && ok(l[i + 2], l[i + 3])) out.push(l[i], l[i + 1], l[i + 2], l[i + 3]); return out; };
+/** layers: [{ label, nx, ny, colour(l) }], later ones on top. */
+function compose(layers) {
+  const F = geo.fl?.flow; if (!F || !layers.length) { view.setOverlay(null); return; }
+  const n = F.nx * F.ny; if (picture?.length !== 4 * n) picture = new Uint8Array(4 * n);
+  const strong = state.ground === 'plain' ? 200 : 165, land = COLOURS.land.map((v) => v * 255);
+  for (let c = 0; c < n; c++) { const o = 4 * c; picture[o] = land[0]; picture[o + 1] = land[1]; picture[o + 2] = land[2]; picture[o + 3] = 0; }
+  for (const { label, nx, ny, colour } of layers) {
+    const seen = new Map(), same = nx === F.nx;
+    for (let j = 0; j < F.ny; j++) { const row = same ? j * nx : Math.floor(((j + 0.5) / F.ny) * ny) * nx; for (let i = 0; i < F.nx; i++) { const l = label[row + (same ? i : Math.floor(((i + 0.5) / F.nx) * nx))]; if (l < 0) continue; let k = seen.get(l); if (!k) seen.set(l, (k = colour(l).map((v) => v * 255))); const o = 4 * (i + j * F.nx); picture[o] = k[0]; picture[o + 1] = k[1]; picture[o + 2] = k[2]; picture[o + 3] = strong; } }
   }
-  view.setSegments(view.outlines, overlay.flatMap((o) => { const q = []; for (let i = 0; i < o.lines.length; i += 4) if (drawable(o.lines, i) && drawable(o.lines, i + 2)) q.push(o.lines[i], o.lines[i + 1], o.lines[i + 2], o.lines[i + 3]); return q; }), s.dx, 0.13);
+  view.setOverlay(picture, F.nx, F.ny);
 }
-const drawable = (l, i) => { const F = geo.site.fine, a = Math.floor(l[i] * F.fold), b = Math.floor(l[i + 1] * F.fold); return a >= 0 && b >= 0 && a < F.nx && b < F.ny && !!view.valid[a + b * F.nx]; };
-function painted(base) {
-  if (!state.fills || !overlay.length) return base;
-  const strong = state.ground === 'plain' ? 0.72 : 0.5;
-  return (c, o) => { base(c, o); for (const { fine, colour } of overlay) { const l = fine[c]; if (l < 0) continue; const k = colour(l); for (let a = 0; a < 3; a++) o[a] += strong * (k[a] - o[a]); } };
+function areas(r, f, flow) {
+  const s = geo.site, fl = geo.fl; if (!fl) return;
+  const on = picked(s), mode = state.sheds === 'none' ? 'none' : chosen && masks ? 'chosen' : state.sheds, under = state.shedKind === 'under' && mode !== 'all', moving = under || mode === 'chosen';
+  const key = [mode, state.shedKind, state.minArea, state.fills, state.borders, state.ways, state.ground === 'plain', chosen?.cell, chosen?.kind, chosen?.x, on.length, on[0], state.version, state.cut, state.exaggeration, moving ? r.site === s : '', moving ? f.day : ''].join();
+  // The border of a groundwater catchment moves slowly: now and then is enough while playing.
+  if (key === overlayKey || asking || (playing && !film && overlayKey && performance.now() - overlayAt < 600)) return;
+  overlayKey = key; overlayAt = performance.now();
+  const F = fl.flow, colour = (l) => PASTELS[on.indexOf(l) % PASTELS.length], g = geo;
+  const show = (layers, lines, way, tint) => {
+    compose(state.fills ? layers : []); view.setSegments(view.outlines, state.borders ? inSight(lines) : [], 1, 0.13);
+    view.ways.material.color.setRGB(...tint); view.ways.material.opacity = mode === 'chosen' ? 0.3 : 0.6; view.setSegments(view.ways, state.ways ? inSight(way) : [], 1, 0.08); view.outlines.visible = view.ways.visible = true;
+  };
+  const metres = (l, d) => { const o = new Float32Array(l.length); for (let i = 0; i < l.length; i++) o[i] = l[i] * d; return o; };
+  const surface = mode === 'all' ? { label: allSheds(F, state.minArea * 1e6), colour: (l) => PASTELS[l % PASTELS.length] } : mode === 'chosen' ? { label: masks.surface, colour: () => COLOURS.surface } : mode === 'springs' && !under ? { label: catchments(F, on.map((i) => ({ cell: snap(F, s.springs[i].e - s.E, s.springs[i].n - s.N, Math.max(12, 0.3 * s.dx)), id: i }))), colour } : null;
+  const top = surface ? [{ ...surface, nx: F.nx, ny: F.ny }] : [], edge = surface ? metres(borders(surface.label, F.nx, F.ny), F.dx) : [];
+  way(f, flow);
+  if (!moving) { show(top, edge, fl.lines, COLOURS.way); return; }
+  const list = mode === 'chosen' ? (chosen.kind === 'spring' ? [chosen.index] : []) : mode === 'springs' ? on : [];
+  asking = askFlow({ type: 'under', head: headOf(f), inside: s.inside, nx: s.nx, ny: s.ny, dx: s.dx, sources: sinks(f, flow, list), fold: Math.max(1, Math.min(5, Math.round(s.dx / 8))), gap: Math.max(1.3 * s.dx, (Math.max(s.nx, s.ny) * s.dx) / 64) }).then((u) => {
+    asking = null; if (geo !== g) return; if (overlayKey !== key) { redraw(); return; }
+    const below = { ...u.under, colour: mode === 'chosen' ? () => COLOURS.under : colour };
+    if (mode === 'chosen' && masks) { masks.under = chosen.kind === 'spring' ? u.under : null; describe(); legendKey = ''; }
+    show([...(list.length ? [below] : []), ...top], [...(list.length ? metres(u.borders, u.under.dx) : []), ...edge], under ? u.lines : fl.lines, under ? COLOURS.groundWay : COLOURS.way); redraw();
+  }).catch((e) => { asking = null; console.warn(e); });
+}
+/** Where the water of the clicked point goes, on the surface and in the ground. */
+function way(f, flow) {
+  if (!chosen || !geo.fl) { view.setPath([], 1); return; }
+  const s = geo.site, list = [], F = geo.fl.flow; chosen.end = '';
+  if (chosen.kind === 'point') {
+    const S = sinks(f, flow, []), p = groundPath(headOf(f), s.inside, s.nx, s.ny, s.dx, chosen.x, chosen.y, S.map((q) => [q.x, q.y])), e = p.at(-1);
+    let best = -1, d = 0.75 * s.dx; s.springs.forEach((q, i) => { const k = Math.hypot(q.e - s.E - e[0], q.n - s.N - e[1]); if ((flow[i] ?? 0) > 0.05 && k < d) { d = k; best = i; } });
+    chosen.end = best >= 0 ? (s.springs[best].kind === 'ditch' ? 'THE DITCH' : springName(best)) : insideAt(e[0] + (e[0] - (p.at(-6) ?? e)[0]), e[1] + (e[1] - (p.at(-6) ?? e)[1])) ? 'A STREAM OR WET HOLLOW' : 'THE EDGE OF THE MODEL';
+    if (p.length > 3) list.push({ points: p, colour: COLOURS.ground, dashed: true });
+  }
+  if (chosen.kind === 'point' || !s.springs[chosen.index]?.captured) list.push({ points: wayDown(F, chosen.fine), colour: COLOURS.run });
+  view.setPath(list, 0.0052 * Math.max(s.nx, s.ny) * s.dx); describe();
 }
 
 function flowsAt(r, f) { // mean of the days of a state
@@ -615,79 +732,77 @@ function paint() {
   const s = geo.site, { at, w } = geo.weights, deep = geo.deep;
   if (state.table) for (let c = 0; c < deep.length; c++) { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; deep[c] = v / 100; }
   const flow = flowsAt(r, f), big = Math.max(20, ...flow), on = new Set(picked(s));
-  areas(r, f);
-  view.update({ colour: painted(groundColours(r, f)), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
+  areas(r, f, flow);
+  view.update({ colour: groundColours(r, f), depth: deep, cellOf: geo.cellOf, sat: (c, l) => f.sat[c * LAYERS + l] / 255, opacity: state.opacity / 100, table: state.table, faces: state.faces });
   const crowd = Math.max(0.45, Math.min(1, Math.sqrt(26 / Math.max(1, on.size)))); // many springs, small symbols
   view.setSymbols(view.dots, s.springs.map((q, i) => {
-    const runs_ = flow[i] > 0.5, mine = on.has(i), show = q.kind !== 'ditch' && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
-    return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? (17 + 13 * Math.sqrt(flow[i] / big)) * crowd : 7.5) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
+    const runs_ = (flow[i] ?? 0) > 0.5, mine = on.has(i), show = q.kind !== 'ditch' && (mine ? state.dots : state.others) && (runs_ || state.dryOnes) && !!view.valid[view.fineOf(q.cell)], me = chosen?.kind === 'spring' && chosen.index === i;
+    return { x: q.e - s.E, y: q.n - s.N, size: !show ? 0 : (mine ? (17 + 13 * Math.sqrt((flow[i] ?? 0) / big)) * crowd : 7.5) * (me ? 1.45 : 1), kind: !runs_ ? SYMBOL.dry : q.captured && mine ? SYMBOL.captured : SYMBOL.free, colour: runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry };
   }));
   let most = 1; for (const c of geo.order) if (f.run[c] > most) most = f.run[c];
-  view.setStreams(f.run, Math.max(5, most), state.streams);
+  if (geo.fl) view.setStreams((k) => f.run[geo.fl.from[k]] * geo.fl.part[k], Math.max(5, most), state.streams);
+  if (view.houses) view.houses.visible = state.houses;
   if (view.contours) view.contours.visible = state.contourLines && state.opacity > 5;
-  view.outlines.visible = state.borders; view.works.visible = state.drawn;
   if (state.cut && sec.moved) { sec.moved = false; cut(); }
   if (drops.frame !== f) { drops.frame = f; drops.head = null; }
   const lined = state.secLine && !film; view.sectionLine.visible = lined; if (lined) view.drape(view.sectionLine, sectionLine());
   const [P, Q] = sectionLine(), handle = (p) => ({ x: p[0], y: p[1], size: 15, kind: SYMBOL.handle, colour: COLOURS.ink });
   view.setSymbols(view.marks, [...(lined && !tool ? [handle(P), { ...handle([(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]), size: 20 }, handle(Q)] : []), ...(chosen?.kind === 'point' && !film ? [{ x: chosen.x, y: chosen.y, size: 22, kind: SYMBOL.mark, colour: COLOURS.dry }] : [])]);
-  compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
+  labels(); compareNote(); futureTable(); readouts(r, f); drawSection(r, f); drawChart(); drawYears(); legends();
 }
 
 // Drops that show the ways of the water. Their number and speed are for the eye only.
 const drops = { above: [], below: [], frame: null, head: null, wet: [] };
 let last = 0;
-function moveDrops(now) {
-  const f = drops.frame, dt = Math.min(0.06, (now - last) / 1000); last = now;
+function moveDrops(now, dt = Math.min(0.06, (now - last) / 1000)) {
+  const f = drops.frame; last = now;
   if (!f || !geo || (!state.above && !state.below)) { view.setDrops('above', [], 0); view.setDrops('below', [], 0); return; }
-  const s = geo.site, { nx, dx } = s, n = geo.order.length;
+  const s = geo.site, { nx, ny, dx } = s, n = geo.order.length, W = geo.fl?.channels, out = (drops.out ??= new Float32Array(36000)), rnd = (l) => l[(Math.random() * l.length) | 0] ?? -1, age = () => 4 + Math.random() * 8;
   if (!drops.head) {
-    const h = new Float64Array(s.z.length); for (const c of geo.order) h[c] = s.z[c] - f.depth[c] / 100;
-    drops.level = h; drops.head = headDrainage(h, geo.order, nx, s.ny, s.inside).to;
-    drops.wet = [...geo.order].filter((c) => f.run[c] > 0.05 * (dx / 50) && geo.to[c] >= 0);
-    drops.exit = new Uint8Array(s.z.length); for (const q of s.springs) if (f.depth[q.cell] / 100 <= q.depth + 0.3) drops.exit[q.cell] = 1;
+    drops.level = headOf(f); drops.head = slopeOf(drops.level, nx, ny, dx); drops.wet = []; drops.exit = new Uint8Array(s.z.length);
+    if (W) for (let k = 0; k < W.x.length; k++) if (W.next[k] >= 0 && f.run[geo.fl.from[k]] * geo.fl.part[k] > 0.05 * (dx / 50)) drops.wet.push(k);
+    for (const q of s.springs) if (f.depth[q.cell] / 100 <= q.depth + 0.3) drops.exit[q.cell] = 1;
   }
-  const go = (list, to, count, speed, spawn, height) => {
-    while (list.length < count) { const c = spawn(); if (c < 0) break; list.push({ c, t: Math.random(), life: 4 + Math.random() * 8 }); }
-    if (list.length > count) list.length = count;
-    const out = go.out; let k = 0;
-    for (const p of list) {
-      p.t += speed * dt; p.life -= dt;
-      while (p.t >= 1) { p.t -= 1; if (to[p.c] >= 0) p.c = to[p.c]; else p.life = 0; if (list === drops.below && drops.exit[p.c]) p.life = 0; }
-      if (p.life <= 0) { const c = spawn(); if (c < 0) continue; p.c = c; p.t = 0; p.life = 4 + Math.random() * 8; }
-      const a = p.c, b = to[a]; if (b < 0) { p.life = 0; continue; }
-      if (!view.valid[view.fineOf(a)]) continue;
-      for (const t of [p.t, Math.max(0, p.t - 0.38)]) {
-        const [x, y] = list === drops.above ? view.along(a, t) : [((a % nx) + 0.5 + t * ((b % nx) - (a % nx))) * dx, (Math.floor(a / nx) + 0.5 + t * (Math.floor(b / nx) - Math.floor(a / nx))) * dx];
-        out[k++] = x; out[k++] = y; out[k++] = height(x, y, a, b, t);
-      }
-    }
-    return k / 6;
-  };
-  go.out = drops.out ??= new Float32Array(36000);
-  const A = state.above ? Math.min(3500, drops.wet.length * 3) : 0;
-  const rnd = (l) => l[(Math.random() * l.length) | 0] ?? -1;
-  view.setDrops('above', go.out, go(drops.above, geo.to, A, 7, () => { for (let k = 0; k < 6; k++) { const c = rnd(drops.wet); if (c < 0 || Math.random() < Math.sqrt(f.run[c] / 8) + 0.05) return c; } return rnd(drops.wet); }, (x, y) => view.heightAt(x, y)));
-  view.setDrops('below', go.out, go(drops.below, drops.head, state.below ? 2600 : 0, 1.6, () => geo.order[(Math.random() * n) | 0], (x, y, a, b, t) => drops.level[a] * (1 - t) + drops.level[b] * t));
+  const seen = (x, y) => { const i = Math.floor(x / view.dx), j = Math.floor(y / view.dx); return i >= 0 && j >= 0 && i < view.nx && j < view.ny && !!view.valid[i + j * view.nx]; }; let o = 0;
+  // On the surface: along the streams.
+  const A = drops.above, many = state.above && W ? Math.min(3500, drops.wet.length) : 0, start = () => { for (let k = 0; k < 6; k++) { const c = rnd(drops.wet); if (c < 0 || Math.random() < Math.sqrt((f.run[geo.fl.from[c]] * geo.fl.part[c]) / 8) + 0.05) return c; } return rnd(drops.wet); };
+  A.length = Math.min(A.length, many); while (A.length < many) A.push({ c: start(), t: Math.random(), life: age() });
+  for (const p of A) {
+    p.life -= dt; if (p.life <= 0 || W.next[p.c] < 0) { p.c = start(); p.t = 0; p.life = age(); if (W.next[p.c] < 0) continue; }
+    let q = W.next[p.c], l = Math.hypot(W.x[q] - W.x[p.c], W.y[q] - W.y[p.c]) || 1; p.t += (5 * dx * dt) / l;
+    while (p.t >= 1 && W.next[q] >= 0) { p.t -= 1; p.c = q; q = W.next[q]; } if (p.t >= 1) { p.life = 0; continue; }
+    const x = W.x[p.c] + p.t * (W.x[q] - W.x[p.c]), y = W.y[p.c] + p.t * (W.y[q] - W.y[p.c]); if (!seen(x, y)) continue;
+    const e = 0.3 * dx / l, u = x + (W.x[q] - W.x[p.c]) * e, v = y + (W.y[q] - W.y[p.c]) * e; for (const [a, b] of [[u, v], [x, y]]) { out[o++] = a; out[o++] = b; out[o++] = view.surfaceAt(a, b); }
+  }
+  view.setDrops('above', out, o / 6);
+  // In the ground: down the slope of the water table.
+  const B = drops.below, much = state.below ? 2600 : 0, born = (p) => { const c = geo.order[(Math.random() * n) | 0]; p.x = ((c % nx) + Math.random()) * dx; p.y = (Math.floor(c / nx) + Math.random()) * dx; p.life = age(); return p; }, g = [0, 0], level = (x, y) => { const u = Math.min(nx - 1.001, Math.max(0, x / dx - 0.5)), v = Math.min(ny - 1.001, Math.max(0, y / dx - 0.5)), i = u | 0, j = v | 0, a = u - i, b = v - j, c = i + j * nx, h = drops.level; return (h[c] * (1 - a) + h[c + 1] * a) * (1 - b) + (h[c + nx] * (1 - a) + h[c + nx + 1] * a) * b; };
+  B.length = Math.min(B.length, much); while (B.length < much) B.push(born({})); o = 0;
+  for (const p of B) {
+    p.life -= dt; const i = Math.floor(p.x / dx), j = Math.floor(p.y / dx), c = i + j * nx; if (p.life <= 0 || i < 0 || j < 0 || i >= nx || j >= ny || !s.inside[c] || drops.exit[c]) { born(p); continue; }
+    drops.head(p.x, p.y, g); const l = Math.hypot(...g); if (l < 1e-6) { p.life = 0; continue; } const u = g[0] / l, v = g[1] / l; p.x += u * 1.4 * dx * dt; p.y += v * 1.4 * dx * dt; if (!seen(p.x, p.y)) continue;
+    for (const k of [0, 0.35 * dx]) { const x = p.x - u * k, y = p.y - v * k; out[o++] = x; out[o++] = y; out[o++] = level(x, y); }
+  }
+  view.setDrops('below', out, o / 6);
 }
 
 let clock = 0;
 function animate(now) {
-  requestAnimationFrame(animate);
-  const r = shownRun();
-  if (playing && r?.frames.length && !film?.images) {
+  requestAnimationFrame(animate); if (film?.own) return; // a film makes its own pictures
+  const r = shownRun(); rising(now);
+  if (playing && r?.frames.length) {
     clock += Math.min(0.2, (now - (animate.last ?? now)) / 1000) * state.speed * (7 / r.every);
     if (clock >= 1) { const k = Math.floor(clock); clock -= k; step(k); }
   }
   animate.last = now;
   if (pending) { pending = false; paint(); }
   if (geo) moveDrops(now);
-  view.render(); scaleBar();
+  if (view.dirty) labels(); view.render(); scaleBar();
 }
 function step(k) {
   const r = shownRun();
   frame = Math.min(r.frames.length - 1, frame + k); $('timeline').value = frame; redraw();
-  if (frame === r.frames.length - 1 && r.ready) { if (film) finishFilm(); else setPlaying(false); }
+  if (frame === r.frames.length - 1 && r.ready) { setPlaying(false); }
 }
 
 // ----------------------------------------------------------------- section
@@ -714,17 +829,28 @@ function setSection(a, b) {
 }
 
 /** Ground, water and deposits along the section. count: points in it. */
-function profile(r, f, count) {
-  const s = r.site, [[ax, ay], [bx, by]] = sectionLine(), col = [];
+function profile(f, count, ends = sectionLine()) {
+  const s = geo.site, [[ax, ay], [bx, by]] = ends, col = [], raw = s.fine.raw ?? s.fine.z, works = view.detail;
   for (let q = 0; q <= count; q++) {
     const x = ax + ((bx - ax) * q) / count, y = ay + ((by - ay) * q) / count, u = x / s.dx - 0.5, v = y / s.dx - 0.5, i = Math.floor(u), j = Math.floor(v), p = u - i, k = v - j, C4 = [];
     let sum = 0;
     for (const [a, b, m] of [[i, j, (1 - p) * (1 - k)], [i + 1, j, p * (1 - k)], [i, j + 1, (1 - p) * k], [i + 1, j + 1, p * k]]) { const c = a + b * s.nx; if (a >= 0 && b >= 0 && a < s.nx && b < s.ny && s.inside[c] && m > 0) { C4.push([c, m]); sum += m; } }
     if (!sum) { col.push(null); continue; }
-    const z = view.heightAt(x, y, s.fine.z), mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
-    col.push({ z, C4, sum, depth: mix((c) => f.depth[c] / 100), snow: mix((c) => f.snow[c]), loose: mix((c) => s.thickness[c]) });
+    const base = view.heightAt(x, y, raw), [dz, kind] = works ? works.at(x, y) : [0, 0], mix = (fn) => C4.reduce((a, [c, m]) => a + m * fn(c), 0) / sum;
+    col.push({ base, z: base + dz, kind, C4, sum, depth: mix((c) => f.depth[c] / 100), snow: mix((c) => f.snow[c]), loose: mix((c) => s.thickness[c]) });
   }
   return col;
+}
+/** Works the section passes: spans of areas, places of lines, from 0 to 1 along it. */
+function worksAlong() {
+  if (!view.detail) return [];
+  const [[ax, ay], [bx, by]] = sectionLine(), out = [];
+  for (const o of ops) {
+    if (!o.points || WORKS[o.type].kind === 'point') continue; const area = WORKS[o.type].kind === 'area', p = area ? [...o.points, o.points[0]] : o.points, hits = [];
+    for (let i = 1; i < p.length; i++) { const [cx, cy] = p[i - 1], [dx, dy] = p[i], q = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx); if (!q) continue; const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / q, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / q; if (t >= 0 && t <= 1 && u >= 0 && u <= 1) hits.push(t); }
+    hits.sort((a, b) => a - b); if (area) for (let i = 0; i + 1 < hits.length; i += 2) out.push({ o, a: hits[i], b: hits[i + 1] }); else for (const t of hits) out.push({ o, a: t, b: t });
+  }
+  return out;
 }
 /** Springs close to the section: position along it from 0 to 1. */
 function springsAlong(s) {
@@ -735,58 +861,85 @@ function springsAlong(s) {
 const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
 
 function canvasContext(canvas) {
-  const w = canvas.clientWidth, h = canvas.clientHeight, r = film?.width && canvas.id !== 'years' ? film.width / w : Math.min(devicePixelRatio, 2);
+  const w = canvas.clientWidth, h = canvas.clientHeight, r = film && canvas.id !== 'years' ? film.width / (film.what === 'one' ? $('viewer').clientWidth : w) : Math.min(devicePixelRatio, 2);
   if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) { canvas.width = Math.round(w * r); canvas.height = Math.round(h * r); }
   const g = canvas.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
   return { g, w, h };
 }
-const inks = () => { const dark = film ? film.ink === 'dark' : state.theme === 'paper'; return dark ? { ink: '#5d5a52', strong: '#26282c', faint: 'rgba(60,50,35,.14)' } : { ink: '#b9b6ae', strong: '#f1eee6', faint: 'rgba(255,255,255,.10)' }; };
+const inks = () => { const dark = film ? { black: false, white: true, paper: true }[film.back] ?? film.ink === 'dark' : state.theme === 'paper'; return dark ? { ink: '#5d5a52', strong: '#26282c', faint: 'rgba(60,50,35,.14)' } : { ink: '#b9b6ae', strong: '#f1eee6', faint: 'rgba(255,255,255,.10)' }; };
 
 function drawSection(r, f) {
   if (!state.showSection) return;
-  const { g, w, h } = canvasContext($('sectionCanvas')), { ink, strong, faint } = inks();
-  const s = geo.site, [[ax, ay], [bx, by]] = sectionLine(), len = Math.hypot(bx - ax, by - ay);
-  const L0 = 56, R0 = w - 12, T0 = 28, B0 = h - 18, n = Math.max(2, Math.round((R0 - L0) / 1.5));
-  const col = profile(r, f, n); let lo = Infinity, hi = -Infinity; for (const c of col) if (c) { lo = Math.min(lo, c.z); hi = Math.max(hi, c.z); }
+  const { g, w, h } = canvasContext($('sectionCanvas')), { ink, strong, faint } = inks(), dark = strong === '#f1eee6';
+  const s = geo.site, [A, B] = sectionLine(), [u0, u1] = zoom.section, at = (t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t], full = Math.hypot(B[0] - A[0], B[1] - A[1]), len = full * (u1 - u0);
+  const L0 = 56, R0 = w - 12, T0 = 34, B0 = h - 18, n = Math.max(2, Math.round((R0 - L0) / (view.detail ? 1 : 1.5)));
+  const col = profile(f, n, [at(u0), at(u1)]); let lo = Infinity, hi = -Infinity; for (const c of col) if (c) { lo = Math.min(lo, c.base); hi = Math.max(hi, c.base); }
   if (!Number.isFinite(lo)) return;
   // The ground profile keeps its shape, the depth below it is stretched.
-  const X = (q) => L0 + (q / n) * (R0 - L0);
+  const X = (q) => L0 + (q / n) * (R0 - L0), along = (t) => L0 + ((t - u0) / (u1 - u0)) * (R0 - L0);
   let k = (B0 - T0) / (hi - lo + 10), deep = 0;
-  for (let e = 0; e < 4; e++) { deep = Math.min(0.55 * (B0 - T0), Math.max(26, DEPTH * k * state.stretch * 0.6)); k = (B0 - T0 - deep) / Math.max(1, hi - lo); }
+  for (let e = 0; e < 4; e++) { deep = Math.min((len < 700 ? 0.3 : 0.46) * (B0 - T0), Math.max(26, DEPTH * k * state.stretch * 0.6)); k = (B0 - T0 - deep) / Math.max(1, hi - lo); }
+  k = Math.min(k, ((R0 - L0) / len) * 12); // hardly any relief: no needless exaggeration
   const Y = (z) => B0 - deep - (z - lo) * k, D = (d) => deep * Math.pow(d / DEPTH, 0.6);
+  // Works are enlarged where they would be too small to see, and true to the terrain when zoomed in.
+  let step_ = 0; if (view.detail) for (const c of col) if (c) step_ = Math.max(step_, Math.abs(c.z - c.base));
+  const big = step_ ? Math.max(k, Math.min(5 / step_, 6 * k + 2)) : k, top = (c) => Y(c.base) - (c.z - c.base) * big;
   const rgb = [], W = Math.min(devicePixelRatio, 2), edge = (q) => Math.round(X(q) * W) / W; // whole pixels, so that no seams show
   for (let q = 0; q <= n; q++) {
     const c = col[q]; if (!c) continue;
-    const x0 = edge(q - 0.5), wide = edge(q + 0.5) - x0;
+    const x0 = edge(q - 0.5), wide = edge(q + 0.5) - x0, y0 = Y(c.base), t0 = top(c), water = Math.min(DEPTH, c.depth);
     for (let l = 0; l < LAYERS; l++) {
-      const t = c.C4.reduce((a, [e, m]) => a + m * f.sat[e * LAYERS + l], 0) / c.sum / 255;
-      ramp('water', EDGES[l] >= c.depth ? 1 : 0.82 * t, rgb); g.fillStyle = css(rgb);
-      const y0 = Y(c.z) + D(EDGES[l]); g.fillRect(x0, y0, wide, Y(c.z) + D(EDGES[l + 1]) - y0 + 0.5);
+      const t = c.C4.reduce((a, [e, m]) => a + m * f.sat[e * LAYERS + l], 0) / c.sum / 255, a = l ? Math.max(t0, y0 + D(EDGES[l])) : t0, b = y0 + D(EDGES[l + 1]); if (b <= a) continue;
+      ramp('water', EDGES[l] >= c.depth ? 1 : 0.82 * t, rgb); g.fillStyle = css(rgb); g.fillRect(x0, a, wide, b - a + 0.5);
     }
-    if (c.depth < DEPTH) { g.fillStyle = css(ramp('water', 1)); const y = Y(c.z) + D(c.depth); g.fillRect(x0, y, wide, Y(c.z) + D(DEPTH) - y); }
-    if (c.snow > 5) { g.fillStyle = '#fdfdfb'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(x0, Y(c.z) - t, wide, t); }
+    if (c.depth < DEPTH) { g.fillStyle = css(ramp('water', 1)); const y = Math.max(t0, y0 + D(water)); g.fillRect(x0, y, wide, y0 + D(DEPTH) - y); }
+    if ((c.kind & 15) === KIND.water) { g.fillStyle = css(COLOURS.pond); g.fillRect(x0, t0, wide, Math.max(3, 0.6 * (c.base - c.z) * big)); }
+    if (c.snow > 5) { g.fillStyle = '#fdfdfb'; const t = Math.min(6, Math.sqrt(c.snow) * 0.28); g.fillRect(x0, t0 - t, wide, t); }
   }
+  // Rock is hatched: it holds little water even when it is full.
+  g.save(); g.beginPath(); let open = -1; const close = (q) => { for (let i = q; i >= open; i--) g.lineTo(X(i), Y(col[i].base) + D(DEPTH)); g.closePath(); open = -1; };
+  col.forEach((c, q) => { if (!c) { if (open >= 0) close(q - 1); return; } const y = Y(c.base) + D(Math.min(DEPTH, c.loose)); if (open < 0) { open = q; g.moveTo(X(q), y); } else g.lineTo(X(q), y); }); if (open >= 0) close(n);
+  g.clip(); g.beginPath(); for (let x = L0 - h; x < R0; x += 7) { g.moveTo(x, h); g.lineTo(x + h, 0); } g.strokeStyle = 'rgba(58,56,50,.20)'; g.lineWidth = 0.8; g.stroke(); g.restore();
   const path = (fn) => { g.beginPath(); let pen = false; col.forEach((c, q) => { if (!c) { pen = false; return; } const y = fn(c); if (pen) g.lineTo(X(q), y); else g.moveTo(X(q), y); pen = true; }); };
-  path((c) => Y(c.z) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(120,84,48,.8)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
-  path((c) => Y(c.z) + D(Math.min(DEPTH, c.depth))); g.strokeStyle = '#2b557a'; g.lineWidth = 1.4; g.stroke();
-  path((c) => Y(c.z)); g.strokeStyle = strong; g.lineWidth = 1.5; g.stroke();
+  path((c) => Y(c.base) + D(Math.min(DEPTH, c.loose))); g.setLineDash([3, 4]); g.strokeStyle = 'rgba(120,84,48,.8)'; g.lineWidth = 1; g.stroke(); g.setLineDash([]);
+  path((c) => Math.max(top(c), Y(c.base) + D(Math.min(DEPTH, c.depth)))); g.strokeStyle = '#2b557a'; g.lineWidth = 1.8; g.stroke();
+  if (view.detail) { path((c) => Y(c.base)); g.setLineDash([2, 3]); g.strokeStyle = ink; g.lineWidth = 0.8; g.stroke(); g.setLineDash([]); }
+  path(top); g.strokeStyle = strong; g.lineWidth = 1.5; g.stroke();
+  g.font = '500 9px ' + FONT; g.textBaseline = 'middle';
+  // Works: a bar over the ground they cover, a line in the ground at its place.
+  let last = [-1e9, -1e9]; g.textAlign = 'center';
+  for (const { o, a, b } of worksAlong().sort((p, q) => p.a - q.a)) {
+    if (b < u0 || a > u1) continue; const x0 = Math.max(L0, along(a)), x1 = Math.min(R0, along(b)), xm = (x0 + x1) / 2, c = col[Math.max(0, Math.min(n, Math.round(((xm - L0) / (R0 - L0)) * n)))]; if (!c) continue;
+    const colour = css(WORKS[o.type].colour), line = WORKS[o.type].kind === 'line', y = Y(c.base); g.fillStyle = g.strokeStyle = colour;
+    if (o.type === 'dam') g.fillRect(xm - 1.5, y, 3, D(Math.min(DEPTH, o.depth)));
+    if (o.type === 'ditch' && (3 * o.depth * (R0 - L0)) / len < 14) { const half = Math.max(5, (1.5 * o.depth * (R0 - L0)) / len), d = D(o.depth); g.beginPath(); g.moveTo(xm - half, y - 1); g.lineTo(xm, y + d); g.lineTo(xm + half, y - 1); g.closePath(); g.fillStyle = film ? css(COLOURS.paper) : dark ? '#000' : '#f5efe2'; g.fill(); g.lineWidth = 1.6; g.beginPath(); g.moveTo(xm - half, y); g.lineTo(xm, y + d); g.lineTo(xm + half, y); g.stroke(); g.fillStyle = colour; }
+    const text = { terraces: 'TERRACES', swales: 'SWALES', basin: 'BASIN', pond: 'POND', soil: 'SOIL', cover: 'LAND COVER', level: o.height < 0 ? 'DUG' : 'FILLED', dam: 'DAM', ditch: 'DITCH' }[o.type] + (o.depth && ['basin', 'pond', 'dam', 'ditch'].includes(o.type) ? ` ${fmt(o.depth)} m` : o.type === 'level' ? ` ${fmt(Math.abs(o.height))} m` : ''), wide = g.measureText(text).width / 2 + 5, row = xm - wide > last[0] ? 0 : xm - wide > last[1] ? 1 : -1;
+    let high = y; if (!line) for (let q = Math.round(((x0 - L0) / (R0 - L0)) * n); q <= ((x1 - L0) / (R0 - L0)) * n; q++) if (col[q]) high = Math.min(high, top(col[q]));
+    const yt = Math.max(28, high - 13 - 11 * Math.max(0, row)); if (!line) g.fillRect(x0, yt + 6, Math.max(2, x1 - x0), 2); else g.fillRect(xm - 0.5, yt + 6, 1, y - yt - 6);
+    if (row >= 0) { last[row] = xm + wide; g.fillStyle = strong; g.fillText(text, Math.max(L0 + wide, Math.min(R0 - wide, xm)), yt); }
+  }
   // Springs close to the line
   const flow = flowsAt(r, f), on = new Set(picked(s));
   for (const { i, t } of springsAlong(s)) {
-    const c = col[Math.round(t * n)], runs_ = flow[i] > 0.5, mine = on.has(i); if (!c || !(mine ? state.dots : state.others) || (!runs_ && !state.dryOnes)) continue;
-    const x = X(t * n), y = Y(c.z) - 3, k = mine ? 1 : 0.7;
+    if (t < u0 || t > u1) continue;
+    const c = col[Math.round(((t - u0) / (u1 - u0)) * n)], runs_ = (flow[i] ?? 0) > 0.5, mine = on.has(i); if (!c || !(mine ? state.dots : state.others) || (!runs_ && !state.dryOnes)) continue;
+    const x = along(t), y = top(c) - 3, k = mine ? 1 : 0.7;
     g.beginPath(); g.moveTo(x, y - 12 * k); g.bezierCurveTo(x + 1.5 * k, y - 8 * k, x + 4 * k, y - 6 * k, x + 4 * k, y - 4 * k); g.arc(x, y - 4 * k, 4 * k, 0, Math.PI); g.bezierCurveTo(x - 4 * k, y - 6 * k, x - 1.5 * k, y - 8 * k, x, y - 12 * k); g.closePath();
     const colour = css(runs_ ? (mine ? COLOURS.spring : COLOURS.other) : mine ? COLOURS.dry : COLOURS.otherDry); g.fillStyle = runs_ ? colour : css(COLOURS.paper); g.strokeStyle = runs_ ? css(COLOURS.paper) : colour; g.lineWidth = 1; g.fill(); g.stroke();
   }
-  g.font = '500 9px ' + FONT; g.textBaseline = 'middle'; g.textAlign = 'right'; g.fillStyle = ink;
+  g.textAlign = 'right'; g.fillStyle = ink;
   const step = nice((hi - lo) / 3 || 1);
   for (let z = Math.ceil(lo / step) * step; z <= hi; z += step) { const y = Y(z); if (y < T0) break; g.fillStyle = faint; g.fillRect(L0, y, R0 - L0, 1); g.fillStyle = ink; g.fillText(fmt(z), L0 - 7, y); }
   // Scale of the stretched depth, hanging from the first column.
   const c0 = col.find(Boolean), q0 = col.indexOf(c0); g.textAlign = 'left';
-  for (const d of [2, 10, 40, 90]) { const y = Y(c0.z) + D(d); g.fillStyle = '#fbf7ee'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, Math.min(y, B0 - 5)); }
-  g.fillStyle = strong; g.textBaseline = 'middle';
-  g.fillText(`SECTION ${compass(state.azimuth + 180)}–${compass(state.azimuth)} · ${fmt(len)} m · HEIGHTS ×${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED, 90 m · DASHED: LOOSE GROUND ENDS`, 10, 13);
-  g.textAlign = 'center'; g.fillStyle = ink; for (let q = 0; q <= 4; q++) g.fillText(fmt((len * q) / 4) + (q === 4 ? ' m' : ''), Math.min(R0 - 16, X((q * n) / 4)), h - 8);
+  for (const d of [2, 10, 40, 90]) { const y = Y(c0.base) + D(d); g.fillStyle = '#34363a'; g.fillRect(X(q0), y, 5, 1); if (d !== 2) g.fillText(d + ' m', X(q0) + 8, Math.min(y, B0 - 5)); }
+  // Names of what lies in the ground, where there is room for them.
+  const word = (text, q, fn, colour) => { const c = col[Math.round(q * n)]; if (!c) return; const [a, b] = fn(c); if (b - a < 12) return; const y = (a + b) / 2; g.textAlign = 'center'; g.fillStyle = colour; g.fillText(text, X(Math.round(q * n)), y); };
+  word('LOOSE GROUND', 0.80, (c) => [Y(c.base), Y(c.base) + D(Math.min(DEPTH, c.loose))], '#6d4f30'); word('ROCK', 0.80, (c) => [Y(c.base) + D(Math.min(DEPTH, c.loose)), Y(c.base) + D(DEPTH)], '#34363a');
+  word('WATER TABLE', 0.62, (c) => { const y = Y(c.base) + D(Math.min(DEPTH, c.depth)); return c.depth < DEPTH ? [y, y + 17] : [0, 0]; }, '#1f4566');
+  g.fillStyle = strong; g.textAlign = 'left';
+  g.fillText(`SECTION ${compass(state.azimuth + 180)}–${compass(state.azimuth)} · ${fmt(len)} m · HEIGHTS IN m.ü.M. ×${fmt(k / ((R0 - L0) / len))} · DEPTH STRETCHED, 90 m`, 10, 13);
+  g.textAlign = 'center'; g.fillStyle = ink; for (let q = 0; q <= 4; q++) g.fillText(fmt(full * u0 + (len * q) / 4) + (q === 4 ? ' m' : ''), Math.min(R0 - 16, X((q * n) / 4)), h - 8);
 }
 
 // ------------------------------------------------------------------- chart
@@ -802,8 +955,9 @@ function running(v, a) {
 function drawChart() {
   const r = runs.now; if (!r || !state.showChart) return;
   const { g, w, h } = canvasContext($('chartCanvas')), { ink, strong, faint } = inks(), total = r.total, L0 = 56, R0 = w - 12, T0 = 24, B0 = h - 17;
+  if (axis.total && axis.total !== total) zoom.chart = [0, 1];
   axis.x0 = L0; axis.x1 = R0; axis.total = total;
-  const X = (d) => L0 + ((d - r.from) / total) * (R0 - L0), n = Math.round(R0 - L0), K = state.chart;
+  const [u0, u1] = zoom.chart, d0 = u0 * total, span = (u1 - u0) * total, X = (d) => L0 + ((d - r.from - d0) / span) * (R0 - L0), n = Math.round(R0 - L0), K = state.chart;
   const data = (v) => {
     if (!v) return null;
     if (K === 'springs') return yieldOf(v);
@@ -813,7 +967,7 @@ function drawChart() {
     v.colKey = key; v.col = a; return a;
   };
   const A = data(r), P = data(runs.plan); let hi = 0, lo = K === 'groundwater' ? Infinity : 0;
-  for (const a of [A, P]) if (a) for (let i = 0; i < a.length; i++) { if (a[i] > hi) hi = a[i]; if (K === 'groundwater' && a[i] < lo) lo = a[i]; }
+  for (const a of [A, P]) if (a) for (let i = Math.max(0, Math.floor(d0)); i < Math.min(a.length, d0 + span + 1); i++) { if (a[i] > hi) hi = a[i]; if (K === 'groundwater' && a[i] < lo) lo = a[i]; }
   if (K === 'springs' && state.demand) hi = Math.max(hi, state.demand * 1.1);
   if (!(hi > lo)) hi = lo + 1;
   // Yields span a wide range: a square root keeps the low ones readable.
@@ -821,14 +975,22 @@ function drawChart() {
   // Rain per month
   const M = (r.months ??= { map: new Map(), n: 0 }), month = M.map; for (; M.n < r.n; M.n++) { const d = M.n, m = isoOf(r.from + d).slice(0, 7), q = month.get(m) ?? month.set(m, [r.from + d, 0]).get(m); q[1] += r.days[d * C]; }
   const long = total > 40 * 365; let bars = month;
-  if (long) { bars = new Map(); for (const [k, [d, p]] of month) { const q = bars.get(k.slice(0, 4)) ?? bars.set(k.slice(0, 4), [d, 0]).get(k.slice(0, 4)); q[1] += p / 12; } }
-  g.fillStyle = 'rgba(98,140,165,.32)'; for (const [, [d, p]] of bars) { const y = Math.min(1, p / 300) * (B0 - T0) * 0.7; g.fillRect(X(d), T0, Math.max(1, X(d + (long ? 330 : 29)) - X(d)), y); }
+  const long_ = long && span > 12 * 365; if (long_) { bars = new Map(); for (const [k, [d, p]] of month) { const q = bars.get(k.slice(0, 4)) ?? bars.set(k.slice(0, 4), [d, 0]).get(k.slice(0, 4)); q[1] += p / 12; } }
+  g.save(); g.beginPath(); g.rect(L0, 0, R0 - L0 + 1, h); g.clip();
+  g.fillStyle = 'rgba(98,140,165,.32)'; for (const [, [d, p]] of bars) { const y = Math.min(1, p / 300) * (B0 - T0) * 0.7; g.fillRect(X(d), T0, Math.max(1, X(d + (long_ ? 330 : 29)) - X(d)), y); }
   if (run.to > run.measured) { g.fillStyle = 'rgba(190,140,60,.10)'; g.fillRect(X(run.measured), T0 - 4, R0 - X(run.measured), B0 - T0 + 4); }
-  g.font = '500 9px ' + FONT; g.textBaseline = 'middle';
-  const y0 = +isoOf(r.from).slice(0, 4), y1 = +isoOf(r.from + total).slice(0, 4), every = Math.max(1, Math.ceil((y1 - y0) / (n / 46)));
+  g.restore(); g.font = '500 9px ' + FONT; g.textBaseline = 'middle';
+  const y0 = +isoOf(r.from + d0).slice(0, 4), y1 = +isoOf(r.from + d0 + span).slice(0, 4), every = Math.max(1, Math.ceil((y1 - y0) / (n / 46)));
   g.textAlign = 'left'; for (let y = y0; y <= y1; y++) { const x = X(dayNumber(`${y}-01-01`)); if (x < L0) continue; g.fillStyle = faint; g.fillRect(x, T0, 1, B0 - T0); if ((y - y0) % every === 0 && x < R0 - 24) { g.fillStyle = ink; g.fillText(y, x + 3, h - 8); } }
+  if (span < 1500) for (let y = y0; y <= y1; y++) for (let m = 2; m <= 12; m++) { const x = X(dayNumber(`${y}-${String(m).padStart(2, '0')}-01`)), room = ((R0 - L0) * 30) / span; if (x < L0 || x > R0) continue; g.fillStyle = faint; g.fillRect(x, B0 - 5, 1, 5); if (room > 26 || (m % 3 === 1 && room > 10)) { g.fillStyle = ink; g.fillText(['', '', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][m], x + 3, h - 8); } }
   g.textAlign = 'right'; const marks = root ? [0.06, 0.3, 1].map((v) => nice(hi * v * 0.8)) : [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi]; g.fillStyle = ink; for (const v of marks) g.fillText(fmt(v), L0 - 6, Y(v));
-  const line = (a, from, colour, width, dash = []) => { if (!a?.length) return; g.beginPath(); const sx = total / n; for (let x = 0; x <= n; x++) { const i = Math.round(x * sx) - (from - r.from); if (i < 0 || i >= a.length) continue; const y = Y(meanOf(a, i, i + Math.floor(sx) - 1)); if (g.pen) g.lineTo(L0 + x, y); else g.moveTo(L0 + x, y); g.pen = true; } g.pen = false; g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash); g.stroke(); g.setLineDash([]); };
+  const line = (a, from, colour, width, dash = []) => {
+    if (!a?.length) return; g.save(); g.beginPath(); g.rect(L0, 0, R0 - L0 + 1, h); g.clip(); g.beginPath(); const sx = span / n, off = from - r.from; let pen = false;
+    const add = (x, v) => { if (pen) g.lineTo(x, Y(v)); else g.moveTo(x, Y(v)); pen = true; };
+    if (sx >= 1) for (let x = 0; x <= n; x++) { const i = Math.round(d0 + x * sx) - off; if (i >= 0 && i < a.length) add(L0 + x, meanOf(a, i, i + Math.floor(sx) - 1)); }
+    else for (let i = Math.max(0, Math.floor(d0 - off)); i < a.length && i <= d0 + span - off + 1; i++) add(X(from + i), a[i]);
+    g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash); g.stroke(); g.restore();
+  };
   if (why?.done && K === 'springs') { const l = picked(site), ns = site.springs.length; for (const [k, c] of [['rain', '#7c9a66'], ['warmth', '#c4714e']]) { const v = why.result[k], a = new Float32Array(v.flows.length / ns); for (let d = 0; d < a.length; d++) for (const i of l) a[d] += v.flows[d * ns + i]; line(a, v.from, c, 1.4, [4, 3]); } }
   if (long) {
     // Single years faint, means of ten years strong.
@@ -836,23 +998,23 @@ function drawChart() {
     line(running(r, A), r.from, css(NOW), 2.4); if (P) line(running(runs.plan, P), r.from, css(PLAN), 2.4);
   } else { line(A, r.from, css(NOW), 1.7); line(P, r.from, css(PLAN), 1.5); }
   if (K === 'springs') {
-    if (state.demand) { g.setLineDash([2, 4]); g.strokeStyle = strong; g.lineWidth = 1; g.beginPath(); g.moveTo(L0, Y(state.demand)); g.lineTo(R0, Y(state.demand)); g.stroke(); g.setLineDash([]); const s = supply(A, state.demand, state.tank).short; g.fillStyle = css(COLOURS.dry); for (let d = 0; d < s.length; d++) if (s[d]) g.fillRect(X(r.from + d), B0 - 3, 1.2, 3); }
-    for (const [d, v] of observed) { g.beginPath(); g.arc(X(d), Y(v), 3, 0, 7); g.fillStyle = '#c46f2a'; g.fill(); }
+    if (state.demand) { g.setLineDash([2, 4]); g.strokeStyle = strong; g.lineWidth = 1; g.beginPath(); g.moveTo(L0, Y(state.demand)); g.lineTo(R0, Y(state.demand)); g.stroke(); g.setLineDash([]); const s = supply(A, state.demand, state.tank).short; g.fillStyle = css(COLOURS.dry); for (let d = 0; d < s.length; d++) if (s[d] && d >= d0 && d <= d0 + span) g.fillRect(X(r.from + d), B0 - 3, Math.max(1.2, (R0 - L0) / span), 3); }
+    for (const [d, v] of observed) { if (X(d) < L0 || X(d) > R0) continue; g.beginPath(); g.arc(X(d), Y(v), 3, 0, 7); g.fillStyle = '#c46f2a'; g.fill(); }
   }
-  const f = shownFrame(); if (f) { g.fillStyle = strong; g.fillRect(X(f.day), T0 - 4, 1.2, B0 - T0 + 4); }
+  const f = shownFrame(); if (f && X(f.day) >= L0 - 1 && X(f.day) <= R0 + 1) { g.fillStyle = strong; g.fillRect(X(f.day), T0 - 4, 1.2, B0 - T0 + 4); }
   g.textAlign = 'left'; let x = 10; const word = (t, c) => { g.fillStyle = c; g.fillText(t, x, 12); x += g.measureText(t).width + 12; };
   word({ springs: `YIELD m³/DAY · ${pickName()}`, groundwater: 'STORED GROUNDWATER, mm', runoff: 'RUNOFF, mm/DAY', deficit: 'WATER PLANTS LACK, mm/DAY, 30-DAY MEAN' }[K], strong);
   word('— AS IT IS', css(NOW)); if (runs.plan) word('— DESIGN', css(PLAN)); if (why?.done && K === 'springs') { word('--- AVERAGE RAIN', '#7c9a66'); word('--- AVERAGE WARMTH', '#c4714e'); }
-  if (observed.length && K === 'springs') word('● REPORTED', '#c46f2a'); word(long ? '▮ RAIN PER YEAR · THICK LINES: MEAN OF TEN YEARS' : '▮ RAIN PER MONTH', 'rgba(98,140,165,.95)');
+  if (observed.length && K === 'springs') word('● REPORTED', '#c46f2a'); word(long_ ? '▮ RAIN PER YEAR · THICK LINES: MEAN OF TEN YEARS' : '▮ RAIN PER MONTH', 'rgba(98,140,165,.95)');
 }
 
 function drawYears() {
   const canvas = $('years'); if (!canvas.clientWidth || !weather) return;
   const z = seedHeight(), all = (weather.table ??= yearTable(weather, z)), t = state.horizon === '0' ? all : (run.table ??= yearTable(run, z)), { g, w, h } = canvasContext(canvas), f = shownFrame(), now = f ? hydroYear(f.day) : 0;
   const hi = Math.max(...t.map((y) => y.p)), k = (w - 4) / t.length, m = all.reduce((a, y) => a + y.p, 0) / all.length, measured = all.at(-1).year;
-  t.forEach((y, i) => { const v = (y.p / hi) * (h - 20); g.fillStyle = y.year === now ? '#fff' : y.year > measured ? '#8a7b4e' : (all[i]?.rank_p ?? 9) <= 5 ? css(COLOURS.dry) : '#5d8095'; g.fillRect(2 + i * k, h - 13 - v, Math.max(1, k - 1), v); });
-  const y = h - 13 - (m / hi) * (h - 20); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(2, y, w - 4, 1);
-  g.font = '500 9px ' + FONT; g.fillStyle = '#8d8d8d'; g.textBaseline = 'middle'; t.forEach((q, i) => { if (q.year % (t.length > 80 ? 20 : 10) === 0) g.fillText(q.year, 2 + i * k, h - 5); });
+  t.forEach((y, i) => { const v = (y.p / hi) * (h - 20); g.fillStyle = y.year === now ? (state.theme === 'paper' ? '#111' : '#fff') : y.year > measured ? '#8a7b4e' : (all[i]?.rank_p ?? 9) <= 5 ? css(COLOURS.dry) : '#5d8095'; g.fillRect(2 + i * k, h - 13 - v, Math.max(1, k - 1), v); });
+  const y = h - 13 - (m / hi) * (h - 20); g.fillStyle = state.theme === 'paper' ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.5)'; g.fillRect(2, y, w - 4, 1);
+  g.font = '500 9px ' + FONT; g.fillStyle = state.theme === 'paper' ? '#5d5a52' : '#8d8d8d'; g.textBaseline = 'middle'; t.forEach((q, i) => { if (q.year % (t.length > 80 ? 20 : 10) === 0) g.fillText(q.year, 2 + i * k, h - 5); });
   const F = now > measured ? t.find((q) => q.year === now) : null, T = all.find((q) => q.year === now) ?? all.at(-1), place = (n) => (n === 1 ? '' : `${n}. `);
   $('yearNote').textContent = F ? `Projected year ${F.year} at ${Math.round(z)} m: ${Math.round(F.p)} mm, ${F.t.toFixed(1)} °C. Measured mean ${Math.round(m)} mm. It repeats the real year ${run.years?.find((q) => q[0] === F.year)?.[1] ?? ''} in the climate of the projection.` : `Precipitation per hydrological year at ${Math.round(z)} m, October to September. ${T.year}: ${Math.round(T.p)} mm, ${place(T.rank_p)}driest of ${t.length}; ${T.t.toFixed(1)} °C, ${place(T.rank_t)}warmest. Mean ${Math.round(m)} mm. Red: the five driest.`;
 }
@@ -933,7 +1095,7 @@ function futureTable() {
 
 let legendKey = '';
 function legends() {
-  const key = [state.ground, state.measure, state.compare, state.sheds, state.shedKind, state.fills, state.borders, !!masks, state.dots, state.others, state.dryOnes, state.faces, state.showSection, state.contourLines, view.contourStep].join(); if (key === legendKey) return; legendKey = key;
+  const key = [state.ground, state.measure, state.compare, state.sheds, state.shedKind, state.fills, state.borders, !!masks, state.dots, state.others, state.dryOnes, state.faces, state.showSection, state.contourLines, view.contourStep, state.ways, chosen?.kind, state.houses].join(); if (key === legendKey) return; legendKey = key;
   const box = (name, bar, a, b, c) => { const l = el('div', { className: 'overlay-box legend' }, el('div', { textContent: name })), s = el('div', { className: 'legend-bar' }); s.style.background = bar; l.append(s, el('div', { className: 'color-legend-scale' }, el('span', { textContent: a }), el('span', { textContent: b }), el('span', { textContent: c }))); return l; };
   const keys = (items) => { const l = el('div', { className: 'overlay-box legend' }); items.forEach(([c, t]) => { const i = el('i'); i.style.background = c; l.append(el('div', { className: 'legend-key' }, i, t)); }); return l; };
   const G = state.ground, out = [], grad = (...c) => `linear-gradient(90deg, ${c.join(', ')})`;
@@ -949,10 +1111,12 @@ function legends() {
   if (G === 'geology') { const names = [...new Set(geo.order.length ? Array.from(geo.order, (c) => geo.site.looseName[c] ?? geo.site.rockName[c]) : [])].slice(0, 12); out.push(keys(names.map((k) => [GEO_COLOUR[k] ?? '#777', k.toUpperCase()]))); }
   const list = [], many = `linear-gradient(90deg, ${PASTELS.slice(0, 4).map(css).join(', ')})`;
   if ((state.fills || state.borders) && state.sheds !== 'none') list.push(...(state.sheds === 'all' ? [[many, `WATERSHEDS OVER ${fmt(state.minArea)} km²`]] : masks ? [[css(COLOURS.surface), 'WATERSHED ON SURFACE'], ...(masks.under ? [[css(COLOURS.under), 'GROUNDWATER FROM HERE']] : [])] : [[many, state.shedKind === 'under' ? 'GROUND FEEDING A SPRING' : 'WATERSHED OF A SPRING']]));
+  if (state.ways) { const g = state.shedKind === 'under' && state.sheds !== 'all'; list.push([css(g ? COLOURS.groundWay : COLOURS.way), g ? 'WAY OF THE GROUNDWATER' : 'WAY OF THE SURFACE WATER']); }
+  if (chosen?.kind === 'point') list.push([css(COLOURS.run), 'FROM THE POINT, SURFACE'], [css(COLOURS.ground), 'FROM THE POINT, GROUND']);
   if (state.dots || state.others) list.push([css(COLOURS.spring), 'SPRING, RING: CAPTURED'], ...(state.dryOnes ? [[css(COLOURS.dry), 'DRY SPRING']] : []));
   if (state.contourLines && view.contourStep) list.push([css(COLOURS.contour), `CONTOUR LINES ${view.contourStep} m`]);
   if (list.length) out.push(keys(list));
-  if (state.showSection || state.faces) out.push(box('GROUND ON THE CUT FACES', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
+  if (state.showSection || state.faces) out.push(box('WATER IN THE PORES, SECTION', rampCss('water'), 'DRY', 'MOIST', 'FULL'));
   $('legends').replaceChildren(...out);
 }
 
@@ -966,6 +1130,7 @@ function notes() {
     s.missing.includes('thickness') ? 'GROUND: thickness of the deposits not available here, 4 m assumed.' : `GROUND: deposits up to ${Math.round(Math.max(...s.thickness))} m thick, GeoCover and thickness model.`,
     ...(s.missing.includes('cover') ? ['LAND COVER: could not be read, meadow assumed. The results are not reliable. Choose the place again.'] : []),
     ...(s.tracers.length ? [`TRACER TESTS: ${s.tracers.length} injections on the FOEN register, last ${String(s.tracers.map((t) => t.date).sort((a, b) => String(a).split('.').reverse().join('').localeCompare(String(b).split('.').reverse().join(''))).at(-1))}.`] : []),
+    ...(town.count && town.site === s ? [`BUILDINGS: ${town.count}, swissBUILDINGS3D.`] : []),
     s.dx >= 90 ? 'VALLEY SCALE: for comparing areas and strategies. OPEN A DETAIL gives finer cells for one slope; your works come along.' : 'SLOPE SCALE: draw single works here.'
   ]).map((t) => el('div', { textContent: t })));
   $('detailButton').classList.toggle('hidden', !request); $('backButton').classList.toggle('hidden', !parent);
@@ -984,7 +1149,7 @@ function notes() {
   const ahead = state.ahead !== 'none';
   show('aheadYears', ahead); show('climate', ahead); for (const k of ['warming', 'summerWarming', 'summer', 'winter']) show(k, ahead && state.climate !== 'now');
   $('climateNote').textContent = !ahead ? '' : `Repeats the hydrological year ${run?.like ?? ''}.` + (state.climate !== 'now' ? ' Warming from Climate CH2025 against 1991–2020, less what the year already had. The change of rain is an assumption.' : '');
-  show('minArea', state.sheds === 'all'); show('shedKind', state.sheds === 'springs'); show('summer', ahead && state.climate !== 'now');
+  show('minArea', state.sheds === 'all'); show('shedKind', state.sheds !== 'all'); show('summer', ahead && state.climate !== 'now');
   const T = WORKS[tool]; for (const k of ['depth', 'spacing', 'height', 'cover']) show(k, !!T?.fields.includes(k));
   $('toolNote').textContent = T ? T.hint : 'Choose a tool, then draw in the model.';
   const o = { rule: state.rule, low: state.low, high: state.high, spare: state.spare }, cells = ruleCells(site, o, (site.traits ??= traits(site)));
@@ -994,8 +1159,10 @@ function notes() {
   $('suitButton').classList.toggle('active', state.ground === 'suit');
   const slides = ops.filter((w) => w.points && ['basin', 'swales', 'pond', 'terraces'].includes(w.type) && w.points.some(([x, y2]) => site.slide?.[Math.floor(x / site.dx) + Math.floor(y2 / site.dx) * site.nx]));
   $('designNote').textContent = slides.length ? 'CAUTION: a work lies on a mapped slide. More water in the ground can set a slide moving. This needs a geologist.' : ops.length ? 'Compare in the chart, or press DIFFERENCE above the model.' : '';
-  const [E, N] = shift(); $('coordNote').textContent = state.coords === 'local' || s.invented ? 'Metres from the south-west corner, Z up.' : `E and N in the Swiss grid${state.coords === 'shifted' ? `, minus ${E} / ${N}` : ''}. Z in metres above sea level.`;
+  const [E, N] = shift(); $('coordNote').textContent = state.coords === 'local' || s.invented ? 'Metres from the south-west corner, Z up.' : `E and N in the Swiss grid${state.coords === 'shifted' ? `, minus ${E} / ${N}` : ''}. Heights in m.ü.M.`;
   fields.pick.select.options[1].hidden = state.place !== 'feldis' && !groupSprings().length;
+  const clear = state.filmBack === 'transparent'; show('alpha', clear); show('ink', clear); show('imageInk', state.imageBack === 'transparent');
+  $('filmNote').textContent = (clear ? { matte: 'H.265 cannot hold transparency when a browser writes it. You get two MP4 files: the picture on black, and a matte film whose white parts are the picture. After Effects, Premiere, Resolve and Final Cut use it as a luma matte.', webm: 'One WebM file (VP9) with real transparency, recorded in real time. QuickTime does not open it.', png: 'One PNG with transparency per picture, in a ZIP file.' }[state.alpha] : 'MP4, H.265. If your browser cannot write H.265, the film is saved in H.264.') + ' Recording starts at the shown date and ends at the end of the timeline or with STOP.';
   drawVariants();
 }
 const workName = (o) => (o.type === 'rule' ? `${RULES[o.rule].label} · ${o.share} %` : o.type === 'mesh' ? 'SHAPED TERRAIN' : WORKS[o.type].label + (WORKS[o.type].kind === 'area' ? ` · ${fmt(areaOfWork(o) / 1e4)} ha` : ''));
@@ -1043,18 +1210,18 @@ function drawVariants() {
 }
 
 function syncAll() { for (const f of Object.values(fields)) f.sync(); notes(); layout(); redraw(); }
-const covered = () => (state.showChart ? 138 : 0) + (state.showSection ? 204 : 0) + 16;
+const covered = () => (state.showChart ? state.chartHigh + 16 : 0) + (state.showSection ? state.sectionHigh + 8 : 0) + 16;
 function fit() { view.inset = covered() + (state.showLegends ? 74 : 0); view.fit(state.camera); redraw(); }
 function layout() {
-  $('viewer').classList.toggle('paper', state.theme === 'paper');
+  document.body.classList.toggle('paper', state.theme === 'paper');
   $('sectionPanel').classList.toggle('hidden', !state.showSection); $('chartPanel').classList.toggle('hidden', !state.showChart); $('legends').classList.toggle('hidden', !state.showLegends);
-  $('sectionPanel').style.bottom = (state.showChart ? 146 : 16) + 'px'; $('legends').style.bottom = covered() - 2 + 'px'; $('scaleBar').classList.toggle('hidden', state.camera !== 'top');
-  if (!tool) $('hint').textContent = hintText();
+  $('sectionPanel').style.height = state.sectionHigh + 'px'; $('chartPanel').style.height = state.chartHigh + 'px'; $('sectionPanel').style.bottom = (state.showChart ? state.chartHigh + 24 : 16) + 'px'; $('legends').style.bottom = covered() - 2 + 'px'; $('scaleBar').classList.toggle('hidden', state.camera !== 'top');
+  if (!tool) { if (chosen && masks) describe(); else $('hint').textContent = hintText(); }
 }
 
 // ------------------------------------------------------------------- tools
 
-const hintText = () => 'CLICK A SPRING OR ANY POINT FOR ITS WATERSHED · ' + (state.camera === 'top' ? 'DRAG TO PAN' : 'DRAG TO ORBIT · RIGHT-DRAG TO PAN') + ' · SCROLL TO ZOOM';
+const hintText = () => 'CLICK ANY POINT OR SPRING TO SEE WHERE ITS WATER GOES · ' + (state.camera === 'top' ? 'DRAG TO PAN' : 'DRAG TO ORBIT · RIGHT-DRAG TO PAN') + ' · SCROLL TO ZOOM';
 function setTool(key) {
   tool = key; draft = [];
   for (const [k, t] of Object.entries(WORKS)) t.button?.classList.toggle('active', k === key);
@@ -1068,10 +1235,11 @@ function setTool(key) {
 
 function addWork(o) { ops.push(o); worksChanged(); }
 let later = 0;
-function worksChanged() { drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { if (state.version === 'plan') { state.version = 'now'; } calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (state.ground === 'diff' && state.compare === 'time') state.compare = 'design'; rebuildGeo(); syncAll(); } else if (state.compare !== 'time' && state.ground === 'diff') setMode('now'); }, 500); }
+function worksChanged() { showWorks(true); overlayKey = ''; drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (state.ground === 'diff' && state.compare === 'time') state.compare = 'design'; rebuildGeo(); syncAll(); } else if (state.compare !== 'time' && state.ground === 'diff') setMode('now'); }, 500); }
 function drawWorks() {
   if (!site || !view.works) return;
-  view.setWorks(ops.filter((o) => o.points).map((o) => {
+  // Shapes speak for themselves in the terrain. What lies below it, or is a point, needs a sign.
+  view.setWorks(ops.filter((o) => o.points && (state.drawn || ['dam', 'intake'].includes(o.type))).map((o) => {
     const t = WORKS[o.type];
     if (t.kind === 'point') { const [x, y] = o.points[0], r = 0.35 * site.dx; return { colour: t.colour, lines: [[[x - r, y], [x, y + r], [x + r, y], [x, y - r], [x - r, y]]] }; }
     if (t.kind === 'line') return { colour: t.colour, lines: [o.points] };
@@ -1089,19 +1257,23 @@ function choose(p) {
     const mine = new Set(picked(s)); s.springs.forEach((q, i) => { if (q.kind === 'ditch' || !(mine.has(i) ? state.dots : state.others)) return; const k = Math.hypot(q.e - s.E - x, q.n - s.N - y); if (k < d) { d = k; best = i; } });
     if (best >= 0) { const q = s.springs[best]; chosen = { kind: 'spring', index: best, cell: q.cell, x: q.e - s.E, y: q.n - s.N }; }
     else {
-      let c = Math.floor(x / s.dx) + Math.floor(y / s.dx) * s.nx; if (!s.inside[c]) return;
-      const i = c % s.nx, j = Math.floor(c / s.nx); for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const q = i + u + (j + v) * s.nx; if (s.inside[q] && geo.traits.area[q] > 3 * geo.traits.area[c]) c = q; }
-      chosen = { kind: 'point', cell: c, x: ((c % s.nx) + 0.5) * s.dx, y: (Math.floor(c / s.nx) + 0.5) * s.dx };
+      const c = Math.floor(x / s.dx) + Math.floor(y / s.dx) * s.nx; if (!s.inside[c]) return;
+      chosen = { kind: 'point', cell: c, x, y };
     }
   }
-  if (chosen.kind === 'spring' && !s.springs[chosen.index]) { chosen = null; masks = null; return; }
-  masks = { surface: upstream(geo.to, geo.order, chosen.cell) };
-  const f = shownFrame();
-  if (chosen.kind === 'spring' && f) { const h = new Float64Array(s.z.length); for (const c of geo.order) h[c] = s.z[c] - f.depth[c] / 100; const d = headDrainage(h, geo.order, s.nx, s.ny, s.inside); masks.under = upstream(d.to, d.order, chosen.cell); }
-  const ha = (m) => { let k = 0; for (const v of m) k += v; return (k * s.dx * s.dx) / 1e4; };
-  $('hint').textContent = (chosen.kind === 'spring' ? springName(chosen.index) : 'POINT') + ` · SURFACE WATERSHED ${fmt(ha(masks.surface))} ha` + (masks.under ? ` · GROUNDWATER FROM ${fmt(ha(masks.under))} ha` : '') + ' · ESC TO CLOSE';
+  if (chosen.kind === 'spring' && !s.springs[chosen.index]) { chosen = null; masks = null; view.setPath([], 1); return; }
+  const F = geo.fl?.flow; overlayKey = '';
+  if (F) {
+    // A click beside a stream means the stream, a spring lies in its hollow.
+    chosen.fine = snap(F, chosen.x, chosen.y, chosen.kind === 'spring' ? Math.max(12, 0.3 * s.dx) : Math.max(1.5 * F.dx, 0.006 * L)); masks = { surface: catchments(F, [{ cell: chosen.fine, id: 0 }]), area: F.area[chosen.fine], under: null };
+  } else masks = null;
   if (chosen.kind === 'spring') { state.pick = 'one'; fields.pick.sync(); }
-  redraw();
+  describe(); redraw();
+}
+function describe() {
+  if (!chosen || !masks || tool) return;
+  let k = 0; if (masks.under) for (const v of masks.under.label) if (v >= 0) k++;
+  $('hint').textContent = (chosen.kind === 'spring' ? springName(chosen.index) : 'POINT') + ` · SURFACE WATERSHED ${fmt(masks.area / 1e4)} ha` + (masks.under ? ` · GROUNDWATER FROM ${fmt((k * masks.under.dx ** 2) / 1e4)} ha` : '') + (chosen.end ? ` · WATER THAT SEEPS IN HERE COMES OUT AT: ${chosen.end}` : '') + ' · ESC TO CLOSE';
 }
 
 let press = null, grip = null;
@@ -1154,17 +1326,23 @@ function drawDraft(cursor) {
   view.draft.visible = true; view.drape(view.draft, pts); view.dirty = true;
 }
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (tool) setTool(null); else if (chosen) { chosen = masks = null; if (state.pick === 'one') { state.pick = groupSprings().length ? 'group' : 'captured'; fields.pick.sync(); } layout(); redraw(); } }
+  if (e.key === 'Escape') { if (tool) setTool(null); else if (chosen) { chosen = masks = null; view.setPath([], 1); overlayKey = ''; if (state.pick === 'one') { state.pick = groupSprings().length ? 'group' : 'captured'; fields.pick.sync(); } layout(); redraw(); } }
   if (e.key === ' ' && !/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement?.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); setPlaying(!playing); }
 });
 
 // ---------------------------------------------------------------- run, i/o
 
 function setPlaying(on) {
-  if (!on && film?.kind && playing && !film.finishing) { playing = false; finishFilm(); return; }
+  if (film) { film.stop = true; return; }
   const r = shownRun(); if (on && r && frame >= r.frames.length - 1) frame = 0;
   playing = on; $('playButton').textContent = on ? 'PAUSE' : 'PLAY'; $('playButton').classList.toggle('active', on);
   if (!runs.now?.worker && !runs.plan?.worker) setStatus(on ? 'RUNNING' : 'READY');
+}
+/** Names of places over the model. */
+function labels() {
+  const box = $('names'), l = state.names && town.names.length && town.site === site && geo ? view.placed(town.names) : [];
+  while (box.children.length < l.length) box.append(el('span')); while (box.children.length > l.length) box.lastChild.remove();
+  l.forEach((q, i) => { const e = box.children[i]; if (e.textContent !== q.name) e.textContent = q.name; e.className = q.rank === 3 ? 'top' : ''; e.style.transform = `translate(${q.px.toFixed(1)}px, ${q.py.toFixed(1)}px) translate(-50%, -100%)`; });
 }
 function setStatus(t) { $('status').textContent = t; }
 function save(blob, name) { const a = el('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -1173,6 +1351,7 @@ const fileName = () => `groundwater-${state.place}-${isoOf(shownFrame()?.day ?? 
 const shift = () => (site.invented ? [0, 0] : [Math.floor(site.E / 1000) * 1000, Math.floor(site.N / 1000) * 1000]);
 function toExport(x, y, z) { if (state.coords === 'local' || site.invented) return [x, y, z]; const [E, N] = state.coords === 'shifted' ? shift() : [0, 0]; return [x + site.E - E, y + site.N - N, z]; }
 
+const inMask = (m, c) => { const F = geo.site.fine; return m.label[Math.floor((((c % F.nx) + 0.5) / F.nx) * m.nx) + Math.floor(((Math.floor(c / F.nx) + 0.5) / F.ny) * m.ny) * m.nx] >= 0; };
 async function exportModel(format) {
   const f = shownFrame(); if (!f) return;
   setStatus('PREPARING ' + format.toUpperCase()); await new Promise((r) => setTimeout(r, 40));
@@ -1186,7 +1365,9 @@ async function exportModel(format) {
       const deep = (c) => { let v = 0; for (let e = 4 * c; e < 4 * c + 4; e++) v += w[e] * f.depth[at[e]]; return v / 100; };
       const meshes = [layer('Terrain', [150, 140, 125], (c) => F.z[c], inside), layer('Water_table', [60, 140, 215], (c) => F.z[c] - deep(c), inside)];
       if (s !== site) meshes.push(layer('Terrain_as_it_is', [110, 110, 110], (c) => site.fine.z[c], inside));
-      if (masks) { meshes.push(layer('Surface_watershed', [90, 200, 250], (c) => F.z[c] + 0.5, (c) => inside(c) && !!masks.surface[geo.cellOf(c)])); if (masks.under) meshes.push(layer('Groundwater_catchment', [185, 130, 255], (c) => F.z[c] - deep(c) + 0.3, (c) => inside(c) && !!masks.under[geo.cellOf(c)])); }
+      if (masks) { meshes.push(layer('Surface_watershed', [90, 200, 250], (c) => F.z[c] + 0.5, (c) => inside(c) && inMask({ label: masks.surface, nx: geo.fl.flow.nx, ny: geo.fl.flow.ny }, c))); if (masks.under) meshes.push(layer('Groundwater_catchment', [185, 130, 255], (c) => F.z[c] - deep(c) + 0.3, (c) => inside(c) && inMask(masks.under, c))); }
+      if (view.patch) { const g = view.patch.geometry, p = g.attributes.position.array, vert = new Float64Array(p.length); for (let v = 0; v < p.length; v += 3) vert.set(toExport(p[v] / view.k + 0.5 * F.nx * F.dx, -p[v + 2] / view.k + 0.5 * F.ny * F.dx, p[v + 1] / view.k / view.exaggeration + view.zRef), v); meshes.push({ name: 'Works_in_detail', color: [185, 138, 60], vert, tri: Uint32Array.from(g.index.array) }); }
+      if (view.houses && state.houses) { const p = town.xyz, vert = new Float64Array(p.length); for (let v = 0; v < p.length; v += 3) vert.set(toExport(p[v], p[v + 1], p[v + 2]), v); meshes.push({ name: 'Buildings', color: [190, 140, 120], vert, tri: Uint32Array.from({ length: p.length / 3 }, (_, v) => v) }); }
       const info = { Source: 'Groundwater, https://dennishaus.github.io/groundwater/', Date: isoOf(f.day), Coordinates: $('coordNote').textContent };
       const list = meshes.filter((m) => m.tri.length);
       save(format === '3dm' ? await to3DM(list, info) : toOBJ(list, info.Date + ', ' + info.Coordinates), `${fileName()}.${format}`);
@@ -1195,28 +1376,29 @@ async function exportModel(format) {
   } catch (e) { console.error(e); setStatus('ERROR · ' + e.message); }
 }
 
-/** The section in true proportions: x along the line, y metres above sea level. */
+/** The section in true proportions: x along the line, y in m.ü.M. */
 async function exportSection() {
   const r = shownRun(), f = shownFrame(); if (!f) return;
   setStatus('PREPARING DWG');
   try {
-    const [a, b] = sectionLine(), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.min(3000, Math.max(60, Math.round(len / Math.max(1, site.fine.dx)))), X = (q) => (len * q) / n;
+    const [a, b] = sectionLine(), len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.min(6000, Math.max(60, Math.round(len / (view.detail ? 0.5 : Math.max(1, site.fine.dx))))), X = (q) => (len * q) / n;
     const layers = { Terrain: [52, 54, 58], Water_table: [47, 98, 140], Groundwater: [147, 182, 191], Loose_ground_base: [139, 109, 76], Model_base_90m: [150, 150, 150], Springs: [47, 98, 140], Springs_dry: [180, 87, 63], Grid: [200, 200, 200], Text: [52, 54, 58] };
     const d = { layers, lines: [], fills: [], circles: [], texts: [] };
     /** Unbroken stretches of the line inside the model. */
     const runsOf = (col) => { const out = []; let l = null; col.forEach((c, q) => { if (!c) { l = null; return; } if (!l) out.push((l = [])); l.push([X(q), c]); }); return out; };
     const add = (col, tail, fill) => { for (const l of runsOf(col)) {
       const at = (fn) => l.map(([x, c]) => [x, fn(c)]);
-      d.lines.push({ layer: 'Terrain' + tail, points: at((c) => c.z) }, { layer: 'Water_table' + tail, points: at((c) => c.z - Math.min(DEPTH, c.depth)) });
-      if (fill) { d.lines.push({ layer: 'Loose_ground_base', points: at((c) => c.z - Math.min(DEPTH, c.loose)) }, { layer: 'Model_base_90m', points: at((c) => c.z - DEPTH) }); d.fills.push({ layer: 'Groundwater', points: [...at((c) => c.z - Math.min(DEPTH, c.depth)), ...at((c) => c.z - DEPTH).reverse()] }); }
+      d.lines.push({ layer: 'Terrain' + tail, points: at((c) => c.z) }, { layer: 'Water_table' + tail, points: at((c) => c.base - Math.min(DEPTH, c.depth)) });
+      if (fill) { d.lines.push({ layer: 'Loose_ground_base', points: at((c) => c.base - Math.min(DEPTH, c.loose)) }, { layer: 'Model_base_90m', points: at((c) => c.base - DEPTH) }); d.fills.push({ layer: 'Groundwater', points: [...at((c) => c.base - Math.min(DEPTH, c.depth)), ...at((c) => c.base - DEPTH).reverse()] }); }
     } };
-    const col = profile(r, f, n); add(col, '', true);
-    if (r !== runs.now && runs.now.frames[frame]) { layers.Terrain_as_it_is = [150, 140, 125]; layers.Water_table_as_it_is = [170, 190, 200]; add(profile(runs.now, runs.now.frames[frame], n), '_as_it_is', false); }
+    const col = profile(f, n); add(col, '', true);
+    if (geo.site !== site && runs.now.frames[frame]) { layers.Terrain_as_it_is = [150, 140, 125]; layers.Water_table_as_it_is = [170, 190, 200]; add(profile(runs.now.frames[frame], n).map((c) => c && { ...c, z: c.base }), '_as_it_is', false); }
+    for (const { o, a: t } of worksAlong()) if (o.type === 'dam') { const c = col[Math.round(t * n)]; if (c) { layers.Underground_dam = [58, 60, 66]; d.lines.push({ layer: 'Underground_dam', points: [[t * len, c.base], [t * len, c.base - Math.min(DEPTH, o.depth)]] }); } }
     let lo = Infinity, hi = -Infinity; for (const c of col) if (c) { lo = Math.min(lo, c.z - DEPTH); hi = Math.max(hi, c.z); }
     const h = nice(len / 160), step = nice((hi - lo) / 8), flow = flowsAt(r, f);
     for (let z = Math.ceil(lo / step) * step; z <= hi; z += step) { d.lines.push({ layer: 'Grid', points: [[0, z], [len, z]] }); d.texts.push({ layer: 'Text', x: -h, y: z - h / 2, h, text: `${Math.round(z)}`, align: 'right' }); }
     const along = nice(len / 8); for (let x = 0; x <= len; x += along) { d.lines.push({ layer: 'Grid', points: [[x, lo - 2 * h], [x, lo - h]] }); d.texts.push({ layer: 'Text', x, y: lo - 4 * h, h, text: `${Math.round(x)}` }); }
-    for (const { i, t, q } of springsAlong(r.site)) { const c = col[Math.round(t * n)]; if (!c) continue; const layer = flow[i] > 0.5 ? 'Springs' : 'Springs_dry'; d.circles.push({ layer, x: t * len, y: c.z, r: h * 0.6 }); d.texts.push({ layer, x: t * len + h, y: c.z + h, h: h * 0.8, text: `${q.id || 'new'}: ${fmt(flow[i])} m3/day` }); }
+    for (const { i, t, q } of springsAlong(geo.site)) { const c = col[Math.round(t * n)]; if (!c) continue; const layer = (flow[i] ?? 0) > 0.5 ? 'Springs' : 'Springs_dry'; d.circles.push({ layer, x: t * len, y: c.z, r: h * 0.6 }); d.texts.push({ layer, x: t * len + h, y: c.z + h, h: h * 0.8, text: `${q.id || 'new'}: ${fmt(flow[i] ?? 0)} m3/day` }); }
     const lv = (p) => (site.invented ? `${Math.round(p[0])} / ${Math.round(p[1])}` : `${Math.round(p[0] + site.E)} / ${Math.round(p[1] + site.N)}`);
     d.texts.push({ layer: 'Text', x: 0, y: hi + 6 * h, h: 1.4 * h, text: `Groundwater section, ${isoOf(f.day)}, ${state.version === 'plan' ? 'design' : 'as it is'}` }, { layer: 'Text', x: 0, y: hi + 3.5 * h, h, text: `${site.invented ? 'Local' : 'LV95'} ${lv(a)} to ${lv(b)}, direction ${Math.round(state.azimuth)} deg, metres, 1:1, no exaggeration` });
     save(new Blob([await toDWG(d)], { type: 'image/vnd.dwg' }), fileName() + '-section.dwg'); setStatus('READY');
@@ -1258,36 +1440,75 @@ async function loadYield(file) {
 
 // -------------------------------------------------------------------- film
 
-const wants = (k) => film.what === 'both' || film.what === k;
-const canvases = () => [['view', view.canvas], ['section', $('sectionCanvas')], ['chart', $('chartCanvas')]].filter(([k]) => (k === 'chart' ? film.what === 'both' && state.showChart : wants(k)));
-function beginCapture(what, wide, ink) { const width = wide === 'screen' ? 0 : +wide; film = { width, what, ink }; if (wants('section') && !state.showSection) { state.showSection = true; syncAll(); } view.setWidth(width); redraw(); }
-function endCapture() { film = null; view.setWidth(0); redraw(); }
-const nextDraw = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-async function record(kind) {
-  if (film) { await finishFilm(); return; }
+// A film makes its pictures one by one, so that a slow computer gives the same film as a fast one.
+const parts = () => (film.what === 'both' ? ['view', ...(state.showSection ? ['section'] : []), ...(state.showChart ? ['chart'] : [])] : [film.what]);
+const PAPER = '#f5efe2';
+/** One picture: the model, the section, the chart, or all as on the screen. */
+function pictureOf(kind, even = false) {
+  const V = $('viewer'), box = kind === 'section' || kind === 'chart' ? $(kind + 'Canvas') : view.canvas, one = kind === 'one', src = kind === 'one' ? view.canvas : box;
+  let w = src.width, h = src.height; if (even) { w -= w % 2; h -= h % 2; }
+  const c = (film.sheets ??= {})[kind] ??= document.createElement('canvas'); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); if (film.back !== 'transparent') { g.fillStyle = { black: '#000', white: '#fff', paper: PAPER }[film.back]; g.fillRect(0, 0, w, h); }
+  g.drawImage(src, 0, 0); if (kind === 'section' || kind === 'chart') return c;
+  const k = w / V.clientWidth, { strong, ink } = inks(); g.setTransform(k, 0, 0, k, 0, 0);
+  if (one) { const v = V.getBoundingClientRect(); for (const id of ['section', 'chart']) { if (!state[id === 'section' ? 'showSection' : 'showChart']) continue; const e = $(id + 'Canvas'), b = e.getBoundingClientRect(), pad = 6; if (film.back === 'transparent') g.clearRect(b.left - v.left - pad, b.top - v.top - pad, b.width + 2 * pad, b.height + 2 * pad); else { g.fillStyle = { black: '#000', white: '#fff', paper: PAPER }[film.back]; g.fillRect(b.left - v.left - pad, b.top - v.top - pad, b.width + 2 * pad, b.height + 2 * pad); } g.drawImage(e, b.left - v.left, b.top - v.top, b.width, b.height); } }
+  if (state.names && town.names.length) { g.textAlign = 'center'; g.textBaseline = 'alphabetic'; for (const q of view.placed(town.names)) { g.font = `500 ${q.rank === 3 ? 9 : 10.5}px ` + FONT; g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = strong === '#f1eee6' ? 'rgba(0,0,0,.65)' : 'rgba(251,247,238,.85)'; g.strokeText(q.name, q.px, q.py - 4); g.fillStyle = strong; g.fillText(q.name, q.px, q.py - 4); } }
+  if (one) { g.textAlign = 'right'; g.textBaseline = 'alphabetic'; g.fillStyle = strong; g.font = '500 17px ' + FONT; g.fillText($('clockTime').textContent, V.clientWidth - 28, 38); g.fillStyle = ink; g.font = '500 9px ' + FONT; g.fillText($('clockFlow').textContent, V.clientWidth - 28, 54); }
+  return c;
+}
+/** Picture on black and its transparency as grey values. */
+function split(c) {
+  const [a, b] = (film.pair ??= new Map()).get(c) ?? film.pair.set(c, [0, 1].map(() => document.createElement('canvas'))).get(c); for (const q of [a, b]) if (q.width !== c.width || q.height !== c.height) { q.width = c.width; q.height = c.height; }
+  const g = a.getContext('2d'), m = b.getContext('2d'); g.fillStyle = m.fillStyle = '#000'; g.fillRect(0, 0, a.width, a.height); g.drawImage(c, 0, 0);
+  m.globalCompositeOperation = 'copy'; m.drawImage(c, 0, 0); m.globalCompositeOperation = 'source-in'; m.fillStyle = '#fff'; m.fillRect(0, 0, b.width, b.height); m.globalCompositeOperation = 'destination-over'; m.fillStyle = '#000'; m.fillRect(0, 0, b.width, b.height); m.globalCompositeOperation = 'source-over';
+  return [a, b];
+}
+function beginCapture(what, wide, back, ink) {
+  film = { what, back, ink, own: true, width: wide === 'screen' ? Math.round($('viewer').clientWidth * Math.min(devicePixelRatio, 2)) : +wide, section: state.showSection, chart: state.showChart };
+  if (what === 'section') state.showSection = true; if (what === 'chart') state.showChart = true; layout(); view.setWidth(film.width);
+}
+function endCapture() { state.showSection = film.section; state.showChart = film.chart; film = null; view.setWidth(0); layout(); overlayKey = ''; redraw(); }
+/** Calculates the areas and draws everything once, without waiting for the screen. */
+async function shoot(dt) {
+  paint(); if (asking) { await asking; paint(); } moveDrops(performance.now(), dt); view.dirty = true; view.render();
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function record() {
+  if (film) { film.stop = true; return; }
+  const r = shownRun(); if (!r?.frames.length) return; setPlaying(false);
+  const FPS = 30, clear = state.filmBack === 'transparent', way = clear ? state.alpha : 'mp4', out = []; let shots = 0, codec = '';
   try {
-    beginCapture(state.filmWhat, state.filmWidth, state.ink); film.kind = kind; await nextDraw();
-    if (kind === 'webm') film.stop = canvases().map(([k, c]) => [k, webm(c, 30, k === 'view' ? (film.width >= 3000 ? 60 : 30) : 10)]); else { film.images = []; film.count = 0; film.bytes = 0; }
-    $(kind === 'webm' ? 'webmButton' : 'sequenceButton').textContent = 'STOP AND SAVE'; $(kind === 'webm' ? 'sequenceButton' : 'webmButton').disabled = true;
-    setPlaying(true); setStatus('RECORDING'); if (film.images) sequence(film);
-  } catch (e) { endCapture(); setStatus('ERROR · ' + e.message); }
+    beginCapture(state.filmWhat, state.filmWidth, state.filmBack, state.ink); $('recordButton').textContent = 'STOP AND SAVE'; $('recordButton').classList.add('active'); await shoot(0);
+    const kinds = parts(), called = (k) => (k === 'one' ? 'picture' : k), images = [], sinksOf = new Map(); let bytes = 0;
+    if (way === 'mp4' || way === 'matte') for (const k of kinds) { const c = pictureOf(k, true); sinksOf.set(k, await Promise.all((way === 'matte' ? [0, 1] : [0]).map(() => mp4(c.width, c.height, FPS)))); codec = sinksOf.get(k)[0].codec; }
+    if (way === 'webm') for (const k of kinds) sinksOf.set(k, webm(pictureOf(k), FPS, film.width >= 3000 ? 60 : 30));
+    let clock = 0, then = performance.now();
+    for (; !film.stop; shots++) {
+      const now = performance.now(), dt = way === 'webm' ? Math.min(0.2, (now - then) / 1000) : 1 / FPS; then = now;
+      await shoot(dt);
+      for (const k of kinds) {
+        const c = pictureOf(k, way !== 'webm' && way !== 'png');
+        if (way === 'png') { const data = new Uint8Array(await (await png(c)).arrayBuffer()); images.push({ name: `${called(k)}/${called(k)}_${String(shots).padStart(5, '0')}.png`, data }); bytes += data.length; }
+        else if (way === 'matte') { const pair = split(c), s = sinksOf.get(k); await s[0].add(pair[0], shots); await s[1].add(pair[1], shots); }
+        else if (way === 'mp4') await sinksOf.get(k)[0].add(c, shots);
+      }
+      if (frame >= r.frames.length - 1 || bytes > 1.8e9) { if (r.ready || bytes > 1.8e9) break; }
+      clock += dt * state.speed * (7 / r.every); const step = Math.floor(clock); clock -= step; if (step) { frame = Math.min(r.frames.length - 1, frame + step); $('timeline').value = frame; }
+      setStatus(`RECORDING · ${dateText(r.frames[frame].day).toUpperCase()} · ${(shots / FPS).toFixed(1)} s`);
+      await pause(way === 'webm' ? Math.max(0, 1000 / FPS - (performance.now() - now)) : 0);
+    }
+    setStatus('SAVING FILM'); const name = fileName();
+    if (way === 'png') out.push([zip(images), `${name}-png.zip`]); else for (const [k, s] of sinksOf) { if (way === 'webm') out.push([await s(), `${name}-${called(k)}.webm`]); else for (let i = 0; i < s.length; i++) out.push([await s[i].finish(), `${name}-${called(k)}${i ? '-matte' : ''}.mp4`]); }
+    for (const [b, n] of out) { save(b, n); await pause(500); }
+    setStatus(codec ? `READY · FILM SAVED AS ${codec}` : 'READY');
+  } catch (e) { console.error(e); setStatus('ERROR · ' + e.message); }
+  if (film) endCapture(); $('recordButton').textContent = 'RECORD'; $('recordButton').classList.remove('active');
 }
-async function sequence(f) {
-  while (film === f && !f.finishing) {
-    f.busy = true; redraw(); await nextDraw();
-    try { const id = String(f.count++).padStart(5, '0'); for (const [k, c] of canvases()) { const data = new Uint8Array(await (await png(c)).arrayBuffer()); f.images.push({ name: `${k}/${k}_${id}.png`, data }); f.bytes += data.length; } } catch (e) { setStatus('ERROR · ' + e.message); }
-    f.busy = false; if (f.finishing) return;
-    setStatus(`RECORDING · ${f.count} IMAGES · ${fmt(f.bytes / 1e6)} MB`);
-    if (f.bytes > 1.8e9) { finishFilm(); return; } step(1);
-  }
+async function saveImages() {
+  if (film || !shownFrame()) return; setPlaying(false);
+  try { beginCapture(state.imageWhat, state.imageWidth, state.imageBack, state.imageInk); await shoot(0.02); for (const k of parts()) { save(await png(pictureOf(k)), `${fileName()}-${k === 'one' ? 'picture' : k}.png`); await pause(400); } setStatus('READY'); } catch (e) { console.error(e); setStatus('ERROR · ' + e.message); }
+  if (film) endCapture();
 }
-async function finishFilm() {
-  const f = film; if (!f || f.finishing) return; f.finishing = true; setPlaying(false); setStatus('SAVING FILM');
-  if (f.images) { while (f.busy) await new Promise((r) => setTimeout(r, 20)); if (f.images.length) save(zip(f.images), fileName() + '-png.zip'); }
-  else for (const [k, stop] of f.stop) { save(await stop(), `${fileName()}-${k}.webm`); await new Promise((r) => setTimeout(r, 400)); }
-  endCapture(); $('webmButton').textContent = 'RECORD WEBM'; $('sequenceButton').textContent = 'PNG SEQUENCE'; $('webmButton').disabled = $('sequenceButton').disabled = false; setStatus('READY');
-}
-async function saveImages() { if (film) return; beginCapture(state.imageWhat, state.imageWidth, state.imageInk); await nextDraw(); try { for (const [k, c] of canvases()) { save(await png(c), `${fileName()}-${k}.png`); await new Promise((r) => setTimeout(r, 400)); } } catch (e) { setStatus('ERROR · ' + e.message); } endCapture(); }
 
 let barKey = '';
 function scaleBar() {
@@ -1303,8 +1524,26 @@ for (const k of ['now', 'plan', 'diff']) $('mode_' + k).addEventListener('click'
 $('playButton').addEventListener('click', () => setPlaying(!playing));
 $('resetButton').addEventListener('click', () => { setPlaying(false); frame = 0; $('timeline').value = 0; redraw(); });
 $('timeline').addEventListener('input', (e) => { if (playing) setPlaying(false); frame = +e.target.value; goal = shownFrame()?.day ?? goal; redraw(); });
-const seek = (e) => { const r = shownRun(); if (!r?.frames.length) return; const b = $('chartCanvas').getBoundingClientRect(), d = r.from + ((e.clientX - b.left - axis.x0) / (axis.x1 - axis.x0)) * axis.total; let k = r.frames.findIndex((f) => f.day >= d); if (k < 0) k = r.frames.length - 1; if (playing) setPlaying(false); frame = k; goal = r.frames[k].day; $('timeline').value = k; redraw(); };
+const seek = (e) => { const r = shownRun(); if (!r?.frames.length) return; const b = $('chartCanvas').getBoundingClientRect(), d = r.from + (zoom.chart[0] + ((e.clientX - b.left - axis.x0) / (axis.x1 - axis.x0)) * (zoom.chart[1] - zoom.chart[0])) * axis.total; let k = r.frames.findIndex((f) => f.day >= d); if (k < 0) k = r.frames.length - 1; if (playing) setPlaying(false); frame = k; goal = r.frames[k].day; $('timeline').value = k; redraw(); };
 $('chartCanvas').addEventListener('pointerdown', (e) => { e.target.setPointerCapture(e.pointerId); seek(e); }); $('chartCanvas').addEventListener('pointermove', (e) => { if (e.buttons) seek(e); });
+// Zoom with the wheel or two fingers, move sideways with the trackpad or by dragging the section.
+const least = { section: () => { const [a, b] = sectionLine(); return 15 / Math.max(15, Math.hypot(b[0] - a[0], b[1] - a[1])); }, chart: () => Math.min(1, 21 / (axis.total || 21)) };
+function show(which, a, b) {
+  const wide = Math.max(least[which](), Math.min(1, b - a)), m = Math.max(0, Math.min(1 - wide, a)); zoom[which] = [m, m + wide]; $(which + 'Reset').classList.toggle('hidden', wide > 0.9999); redraw();
+}
+function zoomBy(which, factor, at) { if (!geo) return; const [a, b] = zoom[which], p = a + at * (b - a), w = Math.max(least[which](), Math.min(1, (b - a) * factor)); show(which, p - at * w, p + (1 - at) * w); }
+function resetZoom(which) { zoom[which] = [0, 1]; $(which + 'Reset').classList.add('hidden'); redraw(); }
+for (const which of ['section', 'chart']) {
+  const c = $(which + 'Canvas'), place = (e) => { const b = c.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left - 56) / (b.width - 68))); };
+  c.addEventListener('wheel', (e) => { e.preventDefault(); if (!geo) return; const [a, b] = zoom[which]; if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { const d = (e.deltaX / (c.clientWidth - 68)) * (b - a); show(which, a + d, b + d); } else zoomBy(which, Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey ? 0.012 : 0.004)), place(e)); }, { passive: false });
+  c.addEventListener('dblclick', () => resetZoom(which));
+  $(which + 'In').addEventListener('click', () => zoomBy(which, 0.5, which === 'chart' ? inChart() : 0.5)); $(which + 'Out').addEventListener('click', () => zoomBy(which, 2, which === 'chart' ? inChart() : 0.5)); $(which + 'Reset').addEventListener('click', () => resetZoom(which));
+  // The upper edge of a panel can be dragged.
+  const e0 = $(which + 'Edge'); let from = null; e0.addEventListener('pointerdown', (e) => { from = [e.clientY, state[which + 'High']]; e0.setPointerCapture(e.pointerId); }); e0.addEventListener('pointermove', (e) => { if (!from) return; state[which + 'High'] = Math.round(Math.max(90, Math.min(0.55 * $('viewer').clientHeight, from[1] + from[0] - e.clientY))); layout(); redraw(); }); e0.addEventListener('pointerup', () => { from = null; });
+}
+/** The shown date stays in the middle of the zoom. */
+const inChart = () => { const f = shownFrame(), [a, b] = zoom.chart, p = f ? (f.day - runs.now.from) / axis.total : 0.5; return p > a && p < b ? (p - a) / (b - a) : 0.5; };
+let slide = null; $('sectionCanvas').addEventListener('pointerdown', (e) => { slide = [e.clientX, ...zoom.section]; e.target.setPointerCapture(e.pointerId); }); $('sectionCanvas').addEventListener('pointermove', (e) => { if (!slide || !e.buttons) return; const d = ((slide[0] - e.clientX) / (e.target.clientWidth - 68)) * (slide[2] - slide[1]); show('section', slide[1] + d, slide[2] + d); }); $('sectionCanvas').addEventListener('pointerup', () => { slide = null; });
 $('openDescription').addEventListener('click', () => $('descriptionDialog').showModal());
 $('closeDescription').addEventListener('click', () => $('descriptionDialog').close());
 $('descriptionDialog').addEventListener('click', (e) => { if (e.target === $('descriptionDialog')) $('descriptionDialog').close(); });
@@ -1314,7 +1553,7 @@ for (const d of document.querySelectorAll('details')) d.addEventListener('toggle
 addEventListener('resize', redraw);
 document.fonts?.ready.then(redraw); document.fonts?.load('500 9px "Geist Mono"').then(redraw).catch(() => {});
 
-buildControls();
+buildControls(); tips($('interface'));
 const wanted = new URLSearchParams(location.search).get('place');
 state.place = ['hill', 'domleschg'].includes(wanted) ? wanted : 'feldis';
 for (const f of Object.values(fields)) f.sync();

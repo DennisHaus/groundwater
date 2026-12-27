@@ -11,19 +11,21 @@ For understanding, teaching and design. Not a hydrogeological report.
 ## What it does
 
 - 3D view and section with the water content of the ground, water table, springs, moving water
-- Surface watersheds and groundwater catchments of any spring or point
+- Exact surface watersheds (5 m grid on slopes, 24 m in valleys) and groundwater catchments of any spring; click a point to follow its water on the surface and in the ground
 - Weather since the 1970s from MeteoSwiss; repeats a drought with average rain or temperature to find its cause
 - Coming droughts: repeated dry years, also in a 2 or 3 °C warmer world (Climate CH2025)
 - Projection up to 2126: control with unchanged land and the same weather for a design; measured trend continued, climate of today, or Climate CH2025
 - Difference maps between design, control, today and future, also as ASC grid and PNG
 - Demand and storage: days without enough water, storage size needed
+- Works are built into the terrain mesh and the section
 - Works to draw: infiltration basins, contour swales, terraces, ponds, soil, land cover, digging and filling, underground dams, ditches, spring intakes, terrain shaped in Rhino
 - Strategies for whole areas by slope, land cover, catchment and height; variants compared in figures
 - Maps: time until groundwater comes out, where holding water helps, drought stress, change by the design
 - Any place in Switzerland up to 30 × 30 km; details of a valley open as finer models
 - Section line to drag, turn and shorten in the model; export as DWG in true proportions, by layers
+- Zoom in section and chart; swissBUILDINGS3D and place names; paper and dark appearance; descriptions on every setting
 - Every layer of the picture can be shown or hidden
-- Export: 3DM, OBJ, STL, DWG, CSV, ASC, WebM and PNG with transparent background
+- Export: 3DM, OBJ, STL, DWG, CSV, ASC, PNG and MP4 (H.265); background transparent, black, white or paper. Transparent films as MP4 with matte, WebM or PNG sequence
 
 ## Model
 
@@ -44,11 +46,11 @@ Without fitting, captured springs above the village: 103 m³/day on 1 September,
 
 ## Data
 
-swisstopo (swissALTI3D, height service, GeoCover, thickness of loose deposits, national map), MeteoSwiss, Federal Statistical Office (area statistics), FOEN (tracer tests). All read live, no key.
+swisstopo (swissALTI3D, height service, GeoCover, thickness of loose deposits, national map, swissBUILDINGS3D, swissNAMES3D), MeteoSwiss, Federal Statistical Office (area statistics), FOEN (tracer tests). All read live, no key, cached in the browser.
 
 ## Libraries
 
-three.js (MIT), geotiff.js (MIT), rhino3dm (MIT), acad-ts (MIT, writes DWG), Geist Mono (SIL OFL 1.1).
+three.js (MIT), geotiff.js (MIT), rhino3dm (MIT), acad-ts (MIT, writes DWG), Draco decoder (Apache 2.0), mp4-muxer (MIT), Geist Mono (SIL OFL 1.1).
 
 ## Development
 

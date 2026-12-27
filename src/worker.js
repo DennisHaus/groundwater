@@ -13,6 +13,7 @@ function run({ site, params, w, from, spin, every, frames = true }) {
   s.start();
   const n = s.n, ns = site.springs.length;
   const first = from - Math.round(spin * 365.25), total = w.to - first + 1;
+  const before = [];
   let days = [], flows = [], runSum = new Float32Array(n), rechargeSum = new Float32Array(n), count = 0, told = performance.now();
   for (let d = first; d <= w.to; d++) {
     // Before the record begins, its first years are used again.
@@ -23,7 +24,9 @@ function run({ site, params, w, from, spin, every, frames = true }) {
     r.t = w.t[k] + w.gradient.temp * (s.meanZ ??= site.z.reduce((a, z, c) => a + (site.inside[c] ? z : 0), 0) / s.order.length) - w.gradient.temp * w.zt;
     r.recharge -= r.seep;
     for (const key of COLUMNS) days.push(key === 't' ? r.t : r[key] * 1000);
-    for (let q = 0; q < ns; q++) flows.push(s.spring[q]);
+    // Wet ground beside a spring takes up and gives back water in turns from one day to the next.
+    // The mean of two days takes this jitter of the calculation out and keeps the amount.
+    for (let q = 0; q < ns; q++) { flows.push(0.5 * (s.spring[q] + (before[q] ?? s.spring[q]))); before[q] = s.spring[q]; }
     for (let c = 0; c < n; c++) { runSum[c] += s.run[c]; rechargeSum[c] += s.recharge[c]; }
     count++;
     if (count === every || d === w.to) {

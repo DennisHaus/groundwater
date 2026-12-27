@@ -1,6 +1,7 @@
 // Works in the landscape: they change the terrain, the soil and the ways of water.
 import { COVER, COVERS, GroundSim, drainage, headDrainage, EDGES, LAYERS } from './sim.js';
 import { insidePolygon, boxOf } from './geo.js';
+import { shapes } from './detail.js';
 
 /** area: drawn as polygon, line, or point. The fields name the settings a tool uses. */
 export const WORKS = {
@@ -97,7 +98,7 @@ export function meshHeights(t, { nx, ny, dx }) {
 export function applyWorks(site, ops) {
   if (!ops.length) return site;
   const n = site.nx * site.ny, F = site.fine;
-  const s = { ...site, z: Float64Array.from(site.z), cover: site.cover.slice(), thickness: site.thickness.slice(), kLoose: site.kLoose.slice(), springs: site.springs.map((q) => ({ ...q })), fine: { ...F, z: F.z.slice() } };
+  const s = { ...site, z: Float64Array.from(site.z), cover: site.cover.slice(), thickness: site.thickness.slice(), kLoose: site.kLoose.slice(), springs: site.springs.map((q) => ({ ...q })), fine: { ...F, z: F.z.slice(), raw: F.z.slice() } };
   const D = s.design = { store: new Float32Array(n), infiltrate: new Float32Array(n).fill(1), root: new Float32Array(n).fill(1), barrier: new Float32Array(n), kc: new Float32Array(n).fill(1), irrigate: new Float32Array(n) };
   let T = null;
   const move = (polygon, dz) => {
@@ -123,7 +124,7 @@ export function applyWorks(site, ops) {
     }
     if (o.type === 'mesh') {
       const h = meshHeights(o.triangles, F), sum = new Float64Array(n), cnt = new Uint8Array(n);
-      for (let c = 0; c < h.length; c++) if (h[c] === h[c]) { const q = (((c % F.nx) / F.fold) | 0) + ((Math.floor(c / F.nx) / F.fold) | 0) * s.nx; sum[q] += h[c] - s.fine.z[c]; cnt[q]++; s.fine.z[c] = h[c]; }
+      for (let c = 0; c < h.length; c++) if (h[c] === h[c]) { const q = (((c % F.nx) / F.fold) | 0) + ((Math.floor(c / F.nx) / F.fold) | 0) * s.nx; sum[q] += h[c] - s.fine.z[c]; cnt[q]++; s.fine.z[c] = s.fine.raw[c] = h[c]; }
       for (let c = 0; c < n; c++) if (cnt[c]) { const dz = sum[c] / (F.fold * F.fold); s.z[c] += dz; s.thickness[c] = Math.max(0.1, s.thickness[c] + dz); }
       return;
     }
@@ -152,6 +153,16 @@ export function applyWorks(site, ops) {
     }
   });
   return s;
+}
+
+/** The fine terrain for the ways of the water, with all works that lead or hold water. */
+export function designedFlow(site, ops) {
+  const F = site.flow, list = ops.filter((o) => ['basin', 'pond', 'level', 'ditch', 'mesh'].includes(o.type)); if (!list.length) return F;
+  const z = F.z.slice(), base = (x, y) => F.z[Math.min(F.nx - 1, Math.max(0, Math.floor(x / F.dx))) + Math.min(F.ny - 1, Math.max(0, Math.floor(y / F.dx))) * F.nx];
+  for (const o of list) if (o.type === 'mesh') { const h = meshHeights(o.triangles, F); for (let c = 0; c < z.length; c++) if (h[c] === h[c]) z[c] = h[c]; }
+  const S = shapes(list, base, F.dx);
+  for (const s of S.list) for (let j = Math.max(0, Math.floor((s.box[1] - s.reach) / F.dx)); j <= Math.min(F.ny - 1, Math.floor((s.box[3] + s.reach) / F.dx)); j++) for (let i = Math.max(0, Math.floor((s.box[0] - s.reach) / F.dx)); i <= Math.min(F.nx - 1, Math.floor((s.box[2] + s.reach) / F.dx)); i++) { const c = i + j * F.nx; z[c] = Math.max(-1e4, base((i + 0.5) * F.dx, (j + 0.5) * F.dx) + S.at((i + 0.5) * F.dx, (j + 0.5) * F.dx)[0]); }
+  return { ...F, z };
 }
 
 /** Contour lines inside a polygon, one line for every trench or terrace. */

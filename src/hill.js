@@ -32,7 +32,9 @@ export function makeHill() {
   });
   const fx = nx * fold, fy = ny * fold, fine = new Float32Array(fx * fy);
   for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) fine[i + j * fx] = height(((i + 0.5) * dx) / fold, ((j + 0.5) * dx) / fold);
-  return { nx, ny, dx, E: 0, N: 0, z, inside, cover, thickness, kLoose, kRock, sun, springs, looseName, rockName, tracers: [], polygon: [[0, 0], [nx * dx, 0], [nx * dx, ny * dx], [0, ny * dx]], fine: { nx: fx, ny: fy, dx: dx / fold, z: fine, fold }, flight: null, missing: [], counts: {}, invented: true };
+  const m = Math.round(dx / 5), gx = nx * m, gy = ny * m, flow = { nx: gx, ny: gy, dx: dx / m, z: new Float32Array(gx * gy), inside: new Uint8Array(gx * gy).fill(1), fold: m };
+  for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) flow.z[i + j * gx] = height(((i + 0.5) * dx) / m, ((j + 0.5) * dx) / m);
+  return { nx, ny, dx, E: 0, N: 0, z, inside, cover, thickness, kLoose, kRock, sun, springs, looseName, rockName, tracers: [], polygon: [[0, 0], [nx * dx, 0], [nx * dx, ny * dx], [0, ny * dx]], flow, fine: { nx: fx, ny: fy, dx: dx / fold, z: fine, fold }, flight: null, missing: [], counts: {}, invented: true };
 }
 
 /** Weather with wet and dry years, always the same. The last year is very dry. */

@@ -37,7 +37,7 @@ export async function search(text) {
   return (j.results || []).map((x) => ({ label: x.attrs.label.replace(/<[^>]+>/g, ''), e: x.attrs.y, n: x.attrs.x }));
 }
 
-async function identify(layer, box, more = '') {
+export async function identify(layer, box, more = '') {
   const b = box.map((v) => v.toFixed(1)).join(','), out = [];
   for (let off = 0; off < 4000; off += 200) {
     const j = await json(`${API}/MapServer/identify?geometryType=esriGeometryEnvelope&geometry=${b}&imageDisplay=800,800,96&mapExtent=${b}&tolerance=0&sr=2056&lang=de&geometryFormat=geojson&offset=${off}&layers=all:${layer}${more}`);
@@ -66,7 +66,7 @@ export function insidePolygon(x, y, p) {
   return c;
 }
 
-function degrees([e, n]) {
+export function degreesOf([e, n]) {
   const y = (e - 2600000) / 1e6, x = (n - 1200000) / 1e6;
   return [(2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y ** 3) * 100 / 36,
     (16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.014 * x ** 3) * 100 / 36];
@@ -74,7 +74,7 @@ function degrees([e, n]) {
 
 /** swissALTI3D as one height grid (2 m tiles, thinned while reading for large areas). */
 async function heights(box, R, status) {
-  const a = degrees([box[0] - 200, box[1] - 200]), b = degrees([box[2] + 200, box[3] + 200]), files = new Map();
+  const a = degreesOf([box[0] - 200, box[1] - 200]), b = degreesOf([box[2] + 200, box[3] + 200]), files = new Map();
   let url = `${STAC}?limit=100&bbox=${[...a, ...b].map((v) => v.toFixed(5)).join(',')}`;
   for (let k = 0; k < 8 && url; k++) {
     const j = await json(url);
@@ -99,7 +99,7 @@ async function heights(box, R, status) {
       const [d] = await image.readRasters({ width: N, height: N, samples: [0], resampleMethod: 'bilinear' });
       const c0 = (t.e - e0) / R, r0 = (t.n - n0) / R;
       for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { const v = d[(N - 1 - r) * N + c]; if (v > 0 && v < 5000) z[c0 + c + (r0 + r) * cols] = v; }
-      status(`TERRAIN ${++done} / ${todo.length}`);
+      status('TERRAIN', ++done / todo.length);
     }
   }));
   const years = todo.map((t) => t.year);
@@ -125,7 +125,7 @@ async function sampled(box, R, status) {
       for (let r = r0; r < Math.min(rows, r0 + per); r++) for (let k = 0; k < cols; k++) { const c = (r - r0) % 2 ? cols - 1 - k : k; line.push([+(box[0] + c * R).toFixed(1), +(box[1] + r * R).toFixed(1)]); cell.push(c + r * cols); }
       const a = await json(`${API.slice(0, -4)}/profile.json?sr=2056&nb_points=2&distinct_points=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'LineString', coordinates: line }) });
       for (const q of a) { const c = Math.round((q.easting - box[0]) / R), r = Math.round((q.northing - box[1]) / R), h = q.alts.DTM2 ?? q.alts.COMB; if (c >= 0 && c < cols && r >= 0 && r < rows && h > 0) z[c + r * cols] = h; }
-      status(`TERRAIN ${++done} / ${jobs.length}`);
+      status('TERRAIN', ++done / jobs.length);
     }
   }));
   if (!z.some((v) => v > 0)) throw new Error('swisstopo has no terrain here');
@@ -143,7 +143,7 @@ async function terrain(box, dx, status) {
   const light = () => sampled(box, dx / 2, status);
   if (dx >= 75) return light();
   let late = false;
-  const files = heights(box, dx < 20 ? 4 : 10, (t) => { if (!late) status(t); });
+  const files = heights(box, dx < 20 ? 4 : 5, (...t) => { if (!late) status(...t); });
   const first = await Promise.race([files.catch((e) => { console.warn(e); return null; }), new Promise((r) => setTimeout(r, 30000, null))]);
   late = true;
   return first ?? light();
@@ -202,28 +202,52 @@ function coverOf(p) {
   return COVER.GRASS;
 }
 
+/** Grid for the ways of the water, much finer than the model: fold cells per model cell. */
+function flowGrid(dem, { nx, ny, dx, E, N, z, inside }, fold) {
+  while (fold > 1 && nx * ny * fold * fold > 1.2e6) fold--;
+  const fx = nx * fold, fy = ny * fold, d = dx / fold, h = new Float32Array(fx * fy), ok = new Uint8Array(fx * fy);
+  for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) { const c = i + j * fx, m = ((i / fold) | 0) + ((j / fold) | 0) * nx, v = dem.at(E + (i + 0.5) * d, N + (j + 0.5) * d); h[c] = Number.isFinite(v) ? v : z[m]; ok[c] = inside[m]; }
+  return { nx: fx, ny: fy, dx: d, z: h, inside: ok, fold };
+}
+
+function preview(dem, { nx, ny, dx, E, N }, polygon) {
+  const fold = Math.max(1, Math.min(3, Math.floor(Math.sqrt(120000 / (nx * ny))))), fx = nx * fold, fy = ny * fold, d = dx / fold, z = new Float32Array(fx * fy), valid = new Uint8Array(fx * fy);
+  for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) { const c = i + j * fx, v = dem.at(E + (i + 0.5) * d, N + (j + 0.5) * d); z[c] = Number.isFinite(v) ? v : 0; valid[c] = Number.isFinite(v) && insidePolygon(E + (Math.floor(i / fold) + 0.5) * dx, N + (Math.floor(j / fold) + 0.5) * dx, polygon) ? 1 : 0; }
+  return { nx: fx, ny: fy, dx: d, z, valid, fold };
+}
+
+/** Closer heights for a valley: read afterwards, because they take a minute. */
+export async function refineSite(site, status = () => {}) {
+  const { nx, ny, dx, E, N, z, inside } = site; let fold = Math.ceil(dx / 24); while (nx * ny * fold * fold > 6e5) fold--;
+  if (fold <= site.flow.fold) return null;
+  const d = dx / fold, dem = await sampled([E + d / 2, N + d / 2, E + nx * dx - d / 2, N + ny * dx - d / 2], d, (t, f) => status(f));
+  const F = site.fine, fine = new Float32Array(F.z.length); for (let j = 0; j < F.ny; j++) for (let i = 0; i < F.nx; i++) { const c = i + j * F.nx, v = dem.at(E + (i + 0.5) * F.dx, N + (j + 0.5) * F.dx); fine[c] = Number.isFinite(v) ? v : F.z[c]; }
+  return { flow: flowGrid(dem, { nx, ny, dx, E, N, z, inside }, fold), fine };
+}
+
 /**
  * polygon: outline in LV95, cell: size in m.
  * Returns the site for the model and all the pieces the interface shows.
  */
-export async function loadSite({ polygon, cell }, status = () => {}) {
+export async function loadSite({ polygon, cell }, status = () => {}, early = () => {}) {
   const [w, s, e, nn] = boxOf(polygon);
   if (e - w > MAX_SIDE * 1.02 || nn - s > MAX_SIDE * 1.02) throw new Error('The area is wider than 30 km');
   const dx = Math.max(cell, Math.ceil(Math.sqrt(((e - w) * (nn - s)) / MAX_CELLS)));
   const E = w - dx, N = s - dx, nx = Math.ceil((e - w) / dx) + 2, ny = Math.ceil((nn - s) / dx) + 2, n = nx * ny;
   const grid = { nx, ny, dx, E, N }, box = [E, N, E + nx * dx, N + ny * dx];
-  status('TERRAIN');
+  status('TERRAIN', 0);
   const names = ['loose', 'rock', 'areas', 'points', 'thickness', 'cover', 'tracers'];
   const steps = { loose: 2500, rock: 5000, areas: 5000, points: 2000, thickness: 2000, cover: 1390, // larger boxes come back empty
      tracers: 5000 };
   const missing = [];
+  let got_ = 0;
   const [dem, ...parts] = await Promise.all([
-    terrain(box, dx, status),
-    ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2023' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }))
+    // The bare terrain is shown as soon as it is there.
+    terrain(box, dx, status).then((d) => { early(preview(d, grid, polygon)); return d; }),
+    ...names.map((k) => collect(LAYER[k], box, steps[k], k === 'cover' ? '&timeInstant=2023' : '').catch((err) => { console.warn(k, err); missing.push(k); return []; }).then((r) => { status('GEOLOGY', ++got_ / names.length); return r; }))
   ]);
   const got = Object.fromEntries(names.map((k, i) => [k, parts[i]]));
   if (!got.cover.length && !missing.includes('cover')) missing.push('cover');
-  status('GRID');
 
   const z = new Float64Array(n), inside = new Uint8Array(n);
   const m = dem.years ? Math.max(1, Math.min(5, Math.round(dx / 10))) : 2;
@@ -239,6 +263,8 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   const fold = Math.max(1, Math.min(4, Math.floor(Math.sqrt(260000 / n)), dem.years ? Math.round(dx / 10) : 3));
   const fx = nx * fold, fy = ny * fold, fine = new Float32Array(fx * fy);
   for (let j = 0; j < fy; j++) for (let i = 0; i < fx; i++) { const v = dem.at(E + ((i + 0.5) * dx) / fold, N + ((j + 0.5) * dx) / fold); fine[i + j * fx] = Number.isFinite(v) ? v : z[((i / fold) | 0) + ((j / fold) | 0) * nx]; }
+
+  const flow = flowGrid(dem, { ...grid, z, inside }, dem.years ? Math.max(1, Math.min(10, Math.round(dx / 5))) : 2);
 
   // Thickness of the loose deposits: 250 m squares, smoothed between their centres.
   const thickness = new Float32Array(n).fill(got.thickness.length ? 0 : 4);
@@ -297,7 +323,7 @@ export async function loadSite({ polygon, cell }, status = () => {}) {
   const tracers = got.tracers.map((f) => ({ e: f.geometry.coordinates[0], n: f.geometry.coordinates[1], date: f.properties.datum, dye: f.properties.markierstoff })).filter((t) => insidePolygon(t.e, t.n, polygon));
   return {
     nx, ny, dx, E, N, z, inside, cover, thickness, kLoose, kRock, sun, springs, looseName, rockName, slide, polygon,
-    fine: { nx: fx, ny: fy, dx: dx / fold, z: fine, fold }, tracers, flight: dem.years, missing,
+    fine: { nx: fx, ny: fy, dx: dx / fold, z: fine, fold }, flow, tracers, flight: dem.years, missing,
     counts: { springs: got.points.filter((f) => /quelle/i.test(f.properties.kind_de || '')).length, cover: got.cover.length }
   };
 }
