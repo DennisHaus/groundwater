@@ -14,6 +14,8 @@ For understanding, teaching and design. Not a hydrogeological report.
 - Surface watersheds and groundwater catchments of any spring or point
 - Weather since the 1970s from MeteoSwiss; repeats a drought with average rain or temperature to find its cause
 - Coming droughts: repeated dry years, also in a 2 or 3 °C warmer world (Climate CH2025)
+- Projection up to 2126: control with unchanged land and the same weather for a design; measured trend continued, climate of today, or Climate CH2025
+- Difference maps between design, control, today and future, also as ASC grid and PNG
 - Demand and storage: days without enough water, storage size needed
 - Works to draw: infiltration basins, contour swales, terraces, ponds, soil, land cover, digging and filling, underground dams, ditches, spring intakes, terrain shaped in Rhino
 - Strategies for whole areas by slope, land cover, catchment and height; variants compared in figures

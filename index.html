@@ -17,6 +17,9 @@
     <section id="viewer">
       <div id="hint" class="overlay-box"></div>
       <div id="clock" class="overlay-box"><b id="clockTime"></b><span id="clockFlow"></span></div>
+      <div id="modes" role="group" aria-label="Version shown">
+        <button id="mode_now" type="button">AS IT IS</button><button id="mode_plan" type="button">DESIGN</button><button id="mode_diff" type="button">DIFFERENCE</button>
+      </div>
       <div id="scaleBar" class="hidden"></div>
       <div id="legends"></div>
       <div id="sectionPanel"><canvas id="sectionCanvas"></canvas></div>
@@ -52,8 +55,16 @@
           <div class="details-body" id="panelDrought"></div>
         </details>
         <details open>
+          <summary>THE NEXT 100 YEARS</summary>
+          <div class="details-body" id="panelFuture"></div>
+        </details>
+        <details open>
           <summary>DESIGN THE LANDSCAPE</summary>
           <div class="details-body" id="panelDesign"></div>
+        </details>
+        <details open>
+          <summary>DIFFERENCE MAPS</summary>
+          <div class="details-body" id="panelCompare"></div>
         </details>
         <details>
           <summary>DISPLAY</summary>
@@ -140,6 +151,28 @@
           see which areas dry out first, apply a strategy to all suitable land by rules, compare
           variants. OPEN A DETAIL turns a part of the valley into a slope model with finer cells;
           the works come along. BACK TO THE VALLEY returns with everything drawn there.</p>
+        </section>
+        <section>
+          <h3>The next 100 years</h3>
+          <p>CALCULATE UNTIL continues the model up to 2126. AS IT IS is the control: the
+          terrain and land cover of today. A design gets exactly the same weather, so every
+          difference comes from the design.</p>
+          <ul>
+            <li><strong>Weather:</strong> real years since 1991 in a drawn order, moved to the climate of the year they stand for. The model then starts in 1990, so that thirty measured years stand beside thirty projected ones. ORDER OF THE YEARS draws again. Check with a few numbers whether a result holds.</li>
+            <li><strong>Measured trend continues:</strong> the warming of each season since 1981 goes on in a straight line. Rain is only extrapolated where its trend stands out from chance. This is an extrapolation, not a forecast.</li>
+            <li><strong>2 and 3 °C warmer world:</strong> warming from Climate CH2025, reached in 2050 and 2100. The changes of rain are assumptions.</li>
+          </ul>
+          <p>Not included: vegetation that changes with the climate, plants that need less water with
+          more CO₂, and several dry years in a row beyond what the lot brings.</p>
+        </section>
+        <section>
+          <h3>Difference maps</h3>
+          <p>DIFFERENCE above the model compares the design with the land as it is at the same date,
+          the shown date with today, or the design in the future with the land of today. The last
+          one shows whether a design makes up for the change of the climate. Water table, soil
+          moisture, drought stress, new groundwater, surface water and terrain height can be
+          compared, for one state or as a mean of one, ten or thirty years. Blue is wetter, red is drier; for
+          terrain blue is filled, red is dug.</p>
         </section>
         <section>
           <h3>Designing for droughts</h3>

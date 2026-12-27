@@ -170,3 +170,66 @@ export function averaged(w, a, b, { rain = true, warmth = true } = {}) {
   }
   return { ...w, p, t };
 }
+
+// ------------------------------------------------------------- projections
+
+/** 0 winter (Dec–Feb), 1 spring, 2 summer, 3 autumn. */
+const seasonOf = (d) => Math.floor(((new Date(d * DAY).getUTCMonth() + 1) % 12) / 3);
+
+/** Straight line through values per year: slope, and how far it stands out from chance (t value). */
+function line(points) {
+  const n = points.length, mx = mean(points.map((q) => q[0])), my = mean(points.map((q) => q[1]));
+  const sxx = points.reduce((s, [x]) => s + (x - mx) ** 2, 0), b = points.reduce((s, [x, y]) => s + (x - mx) * (y - my), 0) / sxx;
+  const rest = points.reduce((s, [x, y]) => s + (y - my - b * (x - mx)) ** 2, 0);
+  return { slope: b, mean: my, t: b / Math.sqrt(rest / (n - 2) / sxx) };
+}
+
+/** Trends of the seasons in the measured record since 1981: °C and share of the rain per year. */
+export function trends(w, since = 1981) {
+  const end = w.measured ?? w.to, m = new Map();
+  for (let i = 0; w.from + i <= end && i < w.p.length; i++) {
+    const d = w.from + i, y = hydroYear(d);
+    if (y < since) continue;
+    const s = seasonOf(d), k = y * 4 + s, q = m.get(k) ?? m.set(k, { y, s, p: 0, t: 0, n: 0 }).get(k);
+    q.p += w.p[i]; q.t += w.t[i]; q.n++;
+  }
+  return [0, 1, 2, 3].map((s) => {
+    const l = [...m.values()].filter((q) => q.s === s && q.n > 85), T = line(l.map((q) => [q.y, q.t / q.n])), P = line(l.map((q) => [q.y, q.p]));
+    return { warming: T.slope, sureT: Math.abs(T.t) > 2, rain: P.slope / P.mean, sureP: Math.abs(P.t) > 2 };
+  });
+}
+
+/**
+ * Weather up to a year in the future. Real hydrological years since 1991 follow each
+ * other in a drawn order, moved to the climate of the year they stand for.
+ * path: 'today'  climate of 2026 without further change
+ *       'trend'  the measured trends continue in a straight line; rain only where its trend stands out from chance
+ *       'two'    Climate CH2025, 2 °C world from 2050 on
+ *       'three'  Climate CH2025, 3 °C world in 2100, unchanged afterwards
+ * The same seed gives the same weather, so versions of the land can be compared.
+ */
+export function projected(w, year, path = 'trend', seed = 1) {
+  const end = w.to, now = 2026, T = trends(w), to = dayNumber(`${year}-12-31`), N = to - end;
+  const p = new Float32Array(w.p.length + N), t = new Float32Array(w.p.length + N); p.set(w.p); t.set(w.t);
+  const pool = yearTable(w).map((q) => q.year).filter((y) => y >= 1991 && dayNumber(`${y - 1}-10-01`) >= w.from);
+  let s = (seed * 2654435761) >>> 0; const rnd = () => { s = (s + 0x6d2b79f5) >>> 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const world = { two: { year: 2050, t: [1.43, 1.43, 2.1, 1.43], p: [1.05, 1, 0.95, 1] }, three: { year: 2100, t: [2.67, 2.67, 3.6, 2.67], p: [1.1, 1, 0.85, 1] } }[path];
+  // Temperature against the present, and rain as a factor, for a season of a year to come.
+  const change = (Y, q) => {
+    if (path === 'trend') return [T[q].warming * (Y - now), T[q].sureP ? Math.max(0.5, Math.min(1.5, 1 + T[q].rain * (Y - now))) : 1];
+    if (!world) return [0, 1];
+    const f = Math.max(0, Math.min(1, (Y - now) / (world.year - now))), had = Math.max(0, T[q].warming * (now - 2005.5));
+    return [f * Math.max(0, world.t[q] - had), 1 + f * (world.p[q] - 1)];
+  };
+  const years = [];
+  let source = 0, current = 0;
+  for (let i = 0; i < N; i++) {
+    const d = end + 1 + i, Y = hydroYear(d);
+    if (Y !== current) { current = Y; source = pool[Math.floor(rnd() * pool.length)]; years.push([Y, source]); }
+    const k = Math.min(w.p.length - 1, dayNumber(`${source - 1}-10-01`) - w.from + ((yearDay(d) - 274 + 365) % 365)), q = seasonOf(d), [dt, fp] = change(Y, q), at = w.p.length + i;
+    // The source year is first brought to the climate of the present.
+    p[at] = w.p[k] * fp * (path === 'trend' && T[q].sureP ? Math.max(0.6, Math.min(1.6, 1 + T[q].rain * (now - source))) : 1);
+    t[at] = w.t[k] + T[q].warming * (now - source) + dt;
+  }
+  return { ...w, to, measured: end, p, t, years, trends: T, path };
+}
