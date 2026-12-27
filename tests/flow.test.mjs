@@ -33,7 +33,7 @@ test('terraces become level strips with walls, a ditch has its depth, a basin it
   const t = shapes([{ type: 'terraces', points: sq, spacing: 15 }], base, 0.5); let flat = 0, n = 0; for (let x = 20; x < 100; x += 0.5) { const g = (base(x + 0.25, 60) + t.at(x + 0.25, 60)[0] - base(x, 60) - t.at(x, 60)[0]) / 0.25; n++; if (Math.abs(g) < 0.03) flat++; }
   assert.ok(flat / n > 0.8 && [...Array(200)].some((_, i) => t.at(20 + i * 0.4, 60)[1] === KIND.wall));
   const d = shapes([{ type: 'ditch', points: [[0, 50], [100, 50]], depth: 1.5 }], base); assert.ok(Math.abs(d.at(50, 50)[0] + 1.5) < 0.01 && d.at(50, 54)[0] === 0 && d.touches(40, 48, 52, 60) && !d.touches(40, 60, 50, 70));
-  const flat = (x) => 100 + 0.002 * x, hole = shapes([{ type: 'basin', points: sq, depth: 2 }], flat); assert.ok(Math.abs(hole.at(60, 60)[0] + 2) < 0.2 && Math.abs(hole.at(10.01, 60)[0]) < 0.2);
+  const plain = (x) => 100 + 0.002 * x, hole = shapes([{ type: 'basin', points: sq, depth: 2 }], plain); assert.ok(Math.abs(hole.at(60, 60)[0] + 2) < 0.2 && Math.abs(hole.at(10.01, 60)[0]) < 0.2);
   // On a slope it becomes a stair of level floors.
   const stair = shapes([{ type: 'basin', points: sq, depth: 2 }], base), z = (x) => base(x, 60) + stair.at(x, 60)[0]; let level = 0; for (let x = 20; x < 100; x += 0.25) if (Math.abs(z(x + 0.25) - z(x)) < 0.01) level++; assert.ok(level / 320 > 0.6);
 });
