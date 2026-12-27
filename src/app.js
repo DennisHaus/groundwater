@@ -1121,7 +1121,7 @@ function compareNote() {
   if (state.ground === 'cover' && D) { $('compareNote').textContent = `Land cover changed on ${Math.round(1000 * D.up) / 10} % of the area.`; return; }
   if (!D) { $('compareNote').textContent = ops.length ? 'Design and land as it is are being calculated on the same fine grid. The map follows.' : 'Draw a design first, or compare the shown date with today.'; return; }
   const [x, y] = M.wet < 0 ? ['more', 'less'] : ['higher', 'lower'], S = D.S;
-  $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (state.compare !== 'design' && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a year under 2.2 and move the timeline.' : '');
+  $('compareNote').textContent = `${S.A === runs.plan ? 'Design' : 'As it is'}, ${spanText(S.a)}, minus ${S.B === runs.plan ? 'design' : 'as it is'}, ${spanText(S.b)}. Mean ${signed(D.mean, M.digits)} ${M.unit}; ${x} on ${Math.round(100 * D.up)} % of the area, ${y} on ${Math.round(100 * D.down)} %.` + (chosen ? ` At the clicked point ${signed(D.map[chosen.cell], M.digits)} ${M.unit}.` : '') + (['time', 'both'].includes(state.compare) && S.a[1] <= run.measured ? ' The shown date is not in the future: choose a year under 2.2 and move the timeline.' : '');
 }
 
 /** Periods of thirty years: control and design side by side. */
@@ -1282,7 +1282,7 @@ function setTool(key) {
 
 function addWork(o) { ops.push(o); worksChanged(); }
 let later = 0;
-function worksChanged() { showWorks(true); overlayKey = ''; drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (state.diff && ['time', 'usual'].includes(state.compare)) state.compare = 'design'; rebuildGeo(); syncAll(); } else if (!['time', 'usual'].includes(state.compare) && state.diff) setMode('now'); }, 500); }
+function worksChanged() { showWorks(true); overlayKey = ''; drawWorks(); notes(); clearTimeout(later); later = setTimeout(() => { calculate(!runs.now?.ready); if (ops.length) { state.version = 'plan'; if (['time', 'usual'].includes(state.compare)) state.compare = 'design'; rebuildGeo(); syncAll(); } else if (!['time', 'usual'].includes(state.compare) && state.diff) setMode('now'); }, 500); }
 function drawWorks() {
   if (!site || !view.works) return;
   // Shapes speak for themselves in the terrain. What lies below it, or is a point, needs a sign.
