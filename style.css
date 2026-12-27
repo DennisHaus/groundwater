@@ -792,7 +792,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 #variants { display: grid; gap: 6px; }
 #variants button { width: 100%; text-align: left; line-height: 1.35; padding: 6px 8px; }
 
-#modes { position: absolute; z-index: 11; top: 66px; left: 18px; display: flex; }
+#hint { top: 54px; }
+#modes { position: absolute; z-index: 11; top: 14px; left: 18px; display: flex; }
 #modes button { padding: 0 12px; background: rgba(5, 5, 5, 0.7); }
 #modes button + button { border-left: 0; }
 #modes button.active { background: #eee; color: #000; }
